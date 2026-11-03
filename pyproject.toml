@@ -5,7 +5,11 @@ description = "madduck's resources for pyinfra"
 readme = "README.md"
 authors = [{ name = "martin f. krafft", email = "mdinfra@pobox.madduck.net" }]
 requires-python = ">=3.14"
-dependencies = ["jinja2>=3.1.6", "pyinfra>=3.10.0"]
+dependencies = [
+    "cryptography>=50.0.2",
+    "jinja2>=3.1.6",
+    "pyinfra>=3.10.0",
+]
 
 [dependency-groups]
 dev = [

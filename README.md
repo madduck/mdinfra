@@ -4,6 +4,30 @@ This module provides resources for use with [pyinfra](https://pyinfra.com).
 
 It's all work-in-progress, expect more resources and docs soon.
 
+## TLS certificate fingerprints
+
+The `mdinfra.facts.sslcert` module provides a `Fingerprint` fact. It reads a
+host's own certificate from `/etc/ssl/certs/<hostname>.pem` and returns its
+SHA-256 fingerprint as lowercase hex digits, without the colons that
+`openssl x509 -fingerprint` prints:
+
+```python
+from pyinfra import host
+from mdinfra.facts.sslcert import Fingerprint
+
+fingerprint = host.get_fact(Fingerprint)
+```
+
+Pass `path` to read a different file:
+
+```python
+fingerprint = host.get_fact(Fingerprint, path="/etc/ssl/certs/mail.crt")
+```
+
+The fact returns `None` when the file is missing or holds no certificate. The
+file is read through pyinfra's `FileContents` fact, so the result is cached per
+path.
+
 ## Legalese
 
 `mdinfra` is © 2026 martin f. krafft <mdinfra@pobox.madduck.net>.
