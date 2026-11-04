@@ -41,3 +41,41 @@ class Hostname(FactBase[str]):
             The first line of the output.
         """
         return output[0]
+
+
+class UserID(FactBase[int]):
+    """Return the numeric user ID of a user.
+
+    The user ID of the user the deployment runs as is returned by default.
+    Pass ``username`` to look up a different user instead.
+
+    Args:
+        username: The name of the user whose ID to return. Defaults to the
+            user the deployment runs as.
+
+    Yields:
+        The numeric user ID as printed by ``id --user``.
+    """
+
+    def command(self, username: str | None = None) -> str:
+        """Return the shell command that prints the user ID.
+
+        Args:
+            username: The name of the user whose ID to return. Defaults to the
+                user the deployment runs as.
+
+        Returns:
+            A shell command that prints the numeric user ID.
+        """
+        return "id --user" if username is None else f"id --user {username}"
+
+    def process(self, output: list[str]) -> int:
+        """Return the user ID from the command output.
+
+        Args:
+            output: The lines the command printed.
+
+        Returns:
+            The numeric user ID from the first line of the output.
+        """
+        return int(output[0])

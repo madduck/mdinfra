@@ -20,6 +20,27 @@ fqdn = host.get_fact(Hostname, fqdn=True)
 The fact replaces pyinfra's own `Hostname` fact, which cannot return the
 fully-qualified domain name.
 
+## User IDs
+
+The `mdinfra.facts.server` module provides a `UserID` fact. It returns the
+numeric user ID of the user the deployment runs as:
+
+```python
+from pyinfra import host
+from mdinfra.facts.server import UserID
+
+uid = host.get_fact(UserID)
+```
+
+Pass `username` to look up a different user:
+
+```python
+uid = host.get_fact(UserID, username="www-data")
+```
+
+The fact complements pyinfra's own `User` fact, which returns the user's name
+rather than the numeric ID.
+
 ## TLS certificate fingerprints
 
 The `mdinfra.facts.sslcert` module provides a `Fingerprint` fact. It reads a
