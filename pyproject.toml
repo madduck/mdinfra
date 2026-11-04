@@ -9,6 +9,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "jinja2>=3.1.6",
     "pyinfra>=3.10.0",
+    "pyinfra-collector>=0.1.0",
 ]
 
 [dependency-groups]
