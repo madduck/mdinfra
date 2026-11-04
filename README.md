@@ -65,6 +65,32 @@ The fact returns `None` when the file is missing or holds no certificate. The
 file is read through pyinfra's `FileContents` fact, so the result is cached per
 path.
 
+## Masking systemd units
+
+The `mdinfra.operations.systemd` module provides `mask` and `unmask`
+operations. They mask a unit so that systemd cannot start it, or undo that
+masking:
+
+```python
+from mdinfra.operations import systemd
+
+systemd.mask(
+    name="Mask the apt-daily timer",
+    unit="apt-daily.timer",
+)
+
+systemd.unmask(
+    name="Unmask the ssh service",
+    unit="ssh.service",
+)
+```
+
+Both operations are idempotent: they check the unit with the
+`mdinfra.facts.systemd.Enabled` fact and issue the `systemctl mask` or
+`systemctl unmask` command only when the unit's state does not match. Pass
+`user_mode=True` to act on the per-user systemd manager instead of the system
+manager.
+
 ## Legalese
 
 `mdinfra` is © 2026 martin f. krafft <mdinfra@pobox.madduck.net>.
