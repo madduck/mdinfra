@@ -61,6 +61,25 @@ Pass `path` to read a different file:
 fingerprint = host.get_fact(Fingerprint, path="/etc/ssl/certs/mail.crt")
 ```
 
+The hash is SHA-256 by default. The module exports ready-made facts for
+SHA-256, SHA-512, MD5, and SHA-1:
+
+```python
+from mdinfra.facts.sslcert import SHA512Fingerprint
+
+fingerprint = host.get_fact(SHA512Fingerprint)
+```
+
+For any other hash, call `fingerprint_fact` with a hash from
+`cryptography.hazmat.primitives.hashes`, which the module re-exports:
+
+```python
+from mdinfra.facts.sslcert import fingerprint_fact, hashes
+
+Sha3Fingerprint = fingerprint_fact(hashes.SHA3_256())
+fingerprint = host.get_fact(Sha3Fingerprint)
+```
+
 The fact returns `None` when the file is missing or holds no certificate. The
 file is read through pyinfra's `FileContents` fact, so the result is cached per
 path.

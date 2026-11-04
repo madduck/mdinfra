@@ -16,10 +16,17 @@ from pyinfra.api.inventory import Inventory
 from pyinfra.api.state import State
 from pyinfra.context import ctx_host
 
+from mdinfra.facts import sslcert
 from mdinfra.facts.sslcert import (
+    DEFAULT_HASH,
     FileCertificate,
     Fingerprint,
+    MD5Fingerprint,
+    SHA1Fingerprint,
+    SHA256Fingerprint,
+    SHA512Fingerprint,
     default_cert_path,
+    fingerprint_fact,
     parse_fingerprint,
 )
 
@@ -63,6 +70,20 @@ def make_certificate(common_name: str) -> tuple[str, str]:
     )
     pem = certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
     return pem, certificate.fingerprint(hashes.SHA256()).hex()
+
+
+def fingerprint_with(pem: str, hash_algorithm: hashes.HashAlgorithm) -> str:
+    """Return the fingerprint of a PEM certificate under `hash_algorithm`.
+
+    Args:
+        pem: The certificate in PEM form.
+        hash_algorithm: The hash to fingerprint with.
+
+    Returns:
+        The fingerprint as lowercase hex digits.
+    """
+    certificate = x509.load_pem_x509_certificate(pem.encode("ascii"))
+    return certificate.fingerprint(hash_algorithm).hex()
 
 
 @pytest.fixture(scope="module")
@@ -196,6 +217,88 @@ def test_fingerprint_returns_none_when_file_is_missing(
     add_response(host, f"cat {path}", f"__pyinfra_missing_{path}")
 
     assert host.get_fact(Fingerprint, path=path) is None
+
+
+def test_module_re_exports_hashes() -> None:
+    """Callers can import the hash primitives from this module."""
+    assert sslcert.hashes is hashes
+
+
+def test_parse_fingerprint_uses_the_given_hash(
+    certificate: tuple[str, str],
+) -> None:
+    """A hash argument changes the digest, not the default."""
+    pem, sha256 = certificate
+
+    assert parse_fingerprint(pem.splitlines(), hashes.SHA512()) == (
+        fingerprint_with(pem, hashes.SHA512())
+    )
+    assert parse_fingerprint(pem.splitlines()) == sha256
+
+
+def test_parse_fingerprint_defaults_to_sha256() -> None:
+    """The default hash is SHA-256."""
+    assert isinstance(DEFAULT_HASH, hashes.SHA256)
+
+
+@pytest.mark.parametrize(
+    "specialisation",
+    [
+        SHA256Fingerprint,
+        SHA512Fingerprint,
+        MD5Fingerprint,
+        SHA1Fingerprint,
+    ],
+)
+def test_fingerprint_specialisations_use_their_hash(
+    specialisation: type[Fingerprint],
+    certificate: tuple[str, str],
+) -> None:
+    """Each specialisation fingerprints with the hash in its name."""
+    pem, _ = certificate
+
+    result = specialisation().process_data(pem.splitlines())
+
+    assert result == fingerprint_with(pem, specialisation.hash_algorithm)
+
+
+def test_sha256_specialisation_matches_the_default(
+    certificate: tuple[str, str],
+) -> None:
+    """The SHA-256 specialisation is the default under a clearer name."""
+    pem, sha256 = certificate
+
+    assert SHA256Fingerprint().process_data(pem.splitlines()) == sha256
+    assert SHA256Fingerprint.hash_algorithm.name == Fingerprint.hash_algorithm.name
+
+
+def test_fingerprint_fact_names_the_hash() -> None:
+    """The factory names the subclass after the hash it uses."""
+    assert fingerprint_fact(hashes.SHA512()).__name__ == "SHA512Fingerprint"
+
+
+def test_fingerprint_fact_sanitises_the_hash_name() -> None:
+    """The class name is a valid identifier even for hyphenated hashes."""
+    assert fingerprint_fact(hashes.SHA3_256()).__name__ == "SHA3_256Fingerprint"
+
+
+def test_fingerprint_fact_is_a_fingerprint() -> None:
+    """The factory result is a :class:`Fingerprint` subclass."""
+    assert issubclass(fingerprint_fact(hashes.SHA512()), Fingerprint)
+
+
+def test_fingerprint_fact_reads_the_path_it_is_given(
+    state: State,
+    host: Host,
+) -> None:
+    """A factory-made fact can be fetched like any other fact."""
+    pem, _ = make_certificate("sha512.example.com")
+    path = "/srv/sha512.pem"
+    add_response(host, f"cat {path}", pem)
+
+    result = host.get_fact(fingerprint_fact(hashes.SHA512()), path=path)
+
+    assert result == fingerprint_with(pem, hashes.SHA512())
 
 
 def test_file_certificate_reads_the_default_path(

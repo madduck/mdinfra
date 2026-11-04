@@ -16,8 +16,28 @@ from .server import Hostname
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+__all__ = [
+    "DEFAULT_CERT_PATH",
+    "DEFAULT_HASH",
+    "MD5Fingerprint",
+    "SHA1Fingerprint",
+    "SHA256Fingerprint",
+    "SHA512Fingerprint",
+    "FileCertificate",
+    "Fingerprint",
+    "default_cert_path",
+    "fingerprint_fact",
+    "hashes",
+    "parse_fingerprint",
+]
+
 #: Where the host's own certificate lives: ``/etc/ssl/certs/{hostname}.pem``.
 DEFAULT_CERT_PATH = "/etc/ssl/certs/{hostname}.pem"
+
+#: The hash algorithm :func:`parse_fingerprint` and :class:`Fingerprint` use by
+#: default. Re-exported from :mod:`cryptography.hazmat.primitives.hashes`, so
+#: callers can build their own specialisations without importing cryptography.
+DEFAULT_HASH: hashes.HashAlgorithm = hashes.SHA256()
 
 _PEM_PATTERN = re.compile(
     rb"-----BEGIN (?:TRUSTED )?CERTIFICATE-----"
@@ -58,11 +78,16 @@ def _pem_certificate(lines: Iterable[str]) -> bytes | None:
     return blocks[0] if blocks else None
 
 
-def parse_fingerprint(lines: Iterable[str] | None) -> str | None:
-    """Return the SHA-256 fingerprint of the first certificate in `lines`.
+def parse_fingerprint(
+    lines: Iterable[str] | None,
+    hash_algorithm: hashes.HashAlgorithm = DEFAULT_HASH,
+) -> str | None:
+    """Return the fingerprint of the first certificate in `lines`.
 
     Args:
         lines: The lines of a PEM file, as :class:`FileContents` returns them.
+        hash_algorithm: The hash to fingerprint the certificate with.
+            Defaults to SHA-256, see :data:`DEFAULT_HASH`.
 
     Returns:
         The fingerprint as lowercase hex digits, without the colons that
@@ -75,7 +100,7 @@ def parse_fingerprint(lines: Iterable[str] | None) -> str | None:
     if block is None:
         return None
     certificate = x509.load_pem_x509_certificate(block)
-    return certificate.fingerprint(hashes.SHA256()).hex()
+    return certificate.fingerprint(hash_algorithm).hex()
 
 
 class FileCertificate(FactBase[list[str] | None]):
@@ -124,12 +149,17 @@ class FileCertificate(FactBase[list[str] | None]):
 
 
 class Fingerprint(ShortFactBase[str | None]):
-    """Return the SHA-256 fingerprint of a TLS certificate on the host.
+    """Return the fingerprint of a TLS certificate on the host.
 
     The certificate is read by :class:`FileCertificate`, so the result is cached
     per path like any other fact. The fingerprint is the lowercase hex digest
     without colons, for example ``f916beba2e228fda…``. If the file holds more
     than one certificate, it is that of the first one.
+
+    The hash algorithm is the class attribute :attr:`hash_algorithm`; by
+    default it is SHA-256. To fingerprint with another hash, use
+    :func:`fingerprint_fact` or one of the ready-made specialisations such as
+    :class:`SHA512Fingerprint`.
 
     Args:
         path: Path to the certificate file. Defaults to the host's own
@@ -142,6 +172,10 @@ class Fingerprint(ShortFactBase[str | None]):
 
     fact = FileCertificate
 
+    #: The hash to fingerprint with. Override in a subclass, see
+    #: :func:`fingerprint_fact`.
+    hash_algorithm: hashes.HashAlgorithm = DEFAULT_HASH
+
     def process_data(self, data: list[str] | None) -> str | None:
         """Extract the fingerprint from the certificate file contents.
 
@@ -152,4 +186,60 @@ class Fingerprint(ShortFactBase[str | None]):
         Returns:
             The fingerprint, or ``None``.
         """
-        return parse_fingerprint(data)
+        return parse_fingerprint(data, self.hash_algorithm)
+
+
+def _hash_name(hash_algorithm: hashes.HashAlgorithm) -> str:
+    """Return an identifier-safe, uppercase name for `hash_algorithm`.
+
+    ``hashes.HashAlgorithm.name`` is lowercase and may hold a hyphen, as in
+    ``sha3-256``. The name is folded to uppercase and each character that
+    cannot appear in a Python identifier becomes an underscore, so the factory
+    can name a class after it.
+
+    Args:
+        hash_algorithm: The hash to name.
+
+    Returns:
+        An uppercase name such as ``SHA3_256``.
+    """
+    return "".join(
+        character if character.isalnum() else "_"
+        for character in hash_algorithm.name.upper()
+    )
+
+
+def fingerprint_fact(hash_algorithm: hashes.HashAlgorithm) -> type[Fingerprint]:
+    """Return a :class:`Fingerprint` fact that uses `hash_algorithm`.
+
+    pyinfra instantiates short facts without arguments, so the hash cannot be
+    passed at call time. This factory bakes it into a subclass whose
+    :attr:`~Fingerprint.hash_algorithm` is set, which can then be used like any
+    other fact::
+
+        Sha512 = fingerprint_fact(hashes.SHA512())
+        host.get_fact(Sha512)
+
+    Args:
+        hash_algorithm: The hash to fingerprint with.
+
+    Returns:
+        A subclass of :class:`Fingerprint`.
+    """
+    return type(
+        f"{_hash_name(hash_algorithm)}Fingerprint",
+        (Fingerprint,),
+        {"hash_algorithm": hash_algorithm},
+    )
+
+
+#: Fingerprint specialisations for the common hashes. The base
+#: :class:`Fingerprint` already defaults to SHA-256, so
+#: :class:`SHA256Fingerprint` is the same algorithm under a self-documenting
+#: name. MD5 and SHA-1 are insecure hashes, but here they only identify a
+#: certificate, for example to match what a legacy tool prints; they are not
+#: used to prove authenticity.
+SHA256Fingerprint = fingerprint_fact(hashes.SHA256())
+SHA512Fingerprint = fingerprint_fact(hashes.SHA512())
+MD5Fingerprint = fingerprint_fact(hashes.MD5())  # nosec B303
+SHA1Fingerprint = fingerprint_fact(hashes.SHA1())  # nosec B303
