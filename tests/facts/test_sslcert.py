@@ -82,7 +82,9 @@ def state(certificate: tuple[str, str]) -> State:
                     HOST,
                     {
                         "fake_responses": {
-                            "uname -n": HOSTNAME,
+                            # ``default_cert_path`` asks ``Hostname`` for the
+                            # FQDN, which runs ``hostname --fqdn``.
+                            "hostname --fqdn": HOSTNAME,
                             READ_CERT: pem,
                         },
                         "fake_delay": 0,

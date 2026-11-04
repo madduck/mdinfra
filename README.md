@@ -4,6 +4,22 @@ This module provides resources for use with [pyinfra](https://pyinfra.com).
 
 It's all work-in-progress, expect more resources and docs soon.
 
+## Hostnames
+
+The `mdinfra.facts.server` module provides a `Hostname` fact. It returns the
+short hostname and forwards to `hostname --fqdn` when `fqdn=True` is passed:
+
+```python
+from pyinfra import host
+from mdinfra.facts.server import Hostname
+
+short = host.get_fact(Hostname)
+fqdn = host.get_fact(Hostname, fqdn=True)
+```
+
+The fact replaces pyinfra's own `Hostname` fact, which cannot return the
+fully-qualified domain name.
+
 ## TLS certificate fingerprints
 
 The `mdinfra.facts.sslcert` module provides a `Fingerprint` fact. It reads a
