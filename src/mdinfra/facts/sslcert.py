@@ -10,7 +10,8 @@ from cryptography.hazmat.primitives import hashes
 from pyinfra.api.facts import FactBase, ShortFactBase
 from pyinfra.context import host
 from pyinfra.facts.files import FileContents
-from pyinfra.facts.server import Hostname
+
+from .server import Hostname
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -36,7 +37,7 @@ def default_cert_path() -> str:
     Returns:
         An absolute path.
     """
-    return DEFAULT_CERT_PATH.format(hostname=host.get_fact(Hostname))
+    return DEFAULT_CERT_PATH.format(hostname=host.get_fact(Hostname, fqdn=True))
 
 
 def _pem_certificate(lines: Iterable[str]) -> bytes | None:
