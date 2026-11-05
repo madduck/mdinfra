@@ -110,8 +110,27 @@ Both operations are idempotent: they check the unit with the
 `user_mode=True` to act on the per-user systemd manager instead of the system
 manager.
 
-## Legalese
+## Deployments
 
-`mdinfra` is © 2026 martin f. krafft <mdinfra@pobox.madduck.net>.
+The `mdinfra.deploys` modules group operations into deployments. A deployment
+prepares a host for a specific purpose. Call it from a deploy file:
+
+```python
+from mdinfra.deploys import sshuser
+
+sshuser.disable_systemd_user_session()
+```
+
+The `mdinfra.deploys.sshuser` module prepares a host for SSH user sessions.
+Its `disable_systemd_user_session` deployment masks the systemd service of the
+deployment user. As a result, systemd does not start a per-user manager for
+that user.
+
+The deployment reads the user ID from the `mdinfra.facts.server.UserID` fact.
+It then masks `user@<uid>.service` through `mdinfra.operations.systemd.mask`.
+The mask operation is idempotent, so running the deployment again does
+nothing.
+
+## Legalese
 
 It is released under the terms of the MIT Licence.
