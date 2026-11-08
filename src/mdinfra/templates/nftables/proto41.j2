@@ -1,0 +1,8 @@
+{#
+    The built-in rule that accepts incoming IPv6-in-IP (protocol 41).
+
+    Context:
+        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
+#}
+add rule inet {{ config.table_name }} input_pre{% if config.proto41_source %} ip saddr {{ config.proto41_source }}{% endif %} \
+    meta l4proto ipv6 accept

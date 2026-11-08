@@ -131,6 +131,77 @@ It then masks `user@<uid>.service` through `mdinfra.operations.systemd.mask`.
 The mask operation is idempotent, so running the deployment again does
 nothing.
 
+### nftables firewall
+
+The `mdinfra.deploys.nftables` module manages the host firewall with
+nftables. Its `ensure` deployment installs the `nftables` package, writes the
+ruleset, and installs and starts a systemd unit that loads the ruleset before
+the network comes up.
+
+The deployment renders files with pyinfra’s `files.template` operation. It
+searches `./templates` before the package templates. It trims whitespace around
+Jinja blocks and preserves trailing newlines. The operation reports file changes
+to control service restarts. A change to the service unit also triggers a
+systemd daemon reload.
+
+```python
+from mdinfra.deploys import nftables
+
+nftables.ensure()
+```
+
+The ruleset is structured as follows: filter table with `input`, `output`, and
+`forward` hooks, each dispatching on the connection-tracking state into `_pre`,
+`_new`, and `_related` chains, and falling through to a drop or reject policy.
+
+Two host-data keys drive the deployment.
+
+The `nftables` mapping holds the firewall settings:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `unwalled_ifaces` | `["lo"]` | Interfaces that bypass filtering. |
+| `accept_all_icmp` | `false` | Accept all ICMP after a rate limit. |
+| `answer_icmp_echo` | `true` | Answer ICMP echo requests (ping). |
+| `accept_incoming_proto41` | `false` | Accept IPv6-in-IP (see below). |
+| `accept_incoming_ssh` | `true` | Install the built-in SSH rule. |
+| `accept_output` | `true` | Accept outgoing traffic by default. |
+| `reject_instead_of_drop` | `false` | Reject instead of drop. |
+| `openports` | `[]` | Ports to open (see below). |
+| `chain_priority` | `"filter - 1"` | Filter-chain hook priority. |
+| `enforce_entire_ruleset` | `false` | Flush all tables on reload. |
+| `autoreload` | `true` | Restart the unit on file changes. |
+| `boot_enabled` | `true` | Enable the unit at boot. |
+| `table_name` | `"filter"` | The name of the managed table. |
+
+Set `accept_incoming_proto41` to `true` to accept IPv6-in-IP from any
+source, or to a source address or network to restrict it. Set
+`enforce_entire_ruleset` to `true` to flush the whole ruleset on reload
+instead of only the managed table.
+
+The `nftables.openports` list holds the ports to open. Each entry is
+`port[/protocol[/interface]] [comment]`, where `protocol` is `tcp`, `udp`, a
+family (`4` or `6`), both (`tcp4`), or empty for both protocols:
+
+```python
+hosts = [
+    (
+        "web1.example.com",
+        {
+            "nftables": {
+                "reject_instead_of_drop": True,
+                "openports": [
+                    "22/tcp SSH",
+                    "80/tcp HTTP",
+                    "443/tcp HTTPS",
+                    "51820/udp WireGuard",
+                ],
+            },
+        },
+    ),
+]
+```
+
 ## Legalese
 
 It is released under the terms of the MIT Licence.

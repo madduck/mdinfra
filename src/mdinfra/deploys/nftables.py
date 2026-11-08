@@ -1,0 +1,132 @@
+"""Deployment that configures the host firewall with nftables.
+
+The deployment reproduces the ruleset that the ``pktfilter`` Puppet module
+built, rendered from Jinja templates instead of ERB. It keeps the same
+structure: a filter scaffold that dispatches on connection-tracking state, a
+set of built-in rules, and generated rules installed into ``include.d``.
+
+Host data drives the parametrisation. The ``nftables`` mapping holds the
+firewall settings, including the ``openports`` list of ports to open.
+"""
+
+from __future__ import annotations
+
+from pyinfra.api.deploy import deploy
+from pyinfra.context import host
+from pyinfra.facts.files import FindFiles
+from pyinfra.operations import apt, files
+from pyinfra.operations import systemd as systemd_ops
+
+from ..nftables import (
+    INCLUDE_DIR,
+    NFTABLES_DIR,
+    NftablesConfig,
+    build_openport_rules,
+    managed_files,
+)
+from ..util import get_template_loader, get_template_path
+
+#: The managed nftables directories, with their group and mode.
+_DIRECTORIES: tuple[tuple[str, str, str], ...] = (
+    (NFTABLES_DIR, "adm", "0770"),
+    (f"{NFTABLES_DIR}/local.d", "adm", "0770"),
+    (INCLUDE_DIR, "adm", "0770"),
+)
+
+_SERVICE = "nftables.service"
+
+
+@deploy()
+def ensure() -> None:
+    """Configure the host firewall with nftables.
+
+    The deployment installs the ``nftables`` package, writes the ruleset
+    scaffold and the generated rules, removes stale files from ``include.d``,
+    and installs and starts a systemd unit that loads the ruleset before the
+    network comes up.
+
+    All parameters, including the ports to open, come from the ``nftables``
+    host data. The ``files.template`` operation renders each managed file
+    and reports changes. The unit is restarted only when a managed file
+    changed, and only when ``nftables.autoreload`` is set.
+
+    **Example:**
+
+    .. code:: python
+
+        from mdinfra.deploys import nftables
+
+        nftables.ensure()
+    """
+    raw_config = host.data.get("nftables", {}) or {}
+    config = NftablesConfig.from_host_data(raw_config)
+    rules = tuple(build_openport_rules(config))
+    planned = managed_files(config, rules)
+
+    apt.packages(name="Install nftables", packages="nftables", latest=True, _sudo=True)
+
+    for path, group, mode in _DIRECTORIES:
+        files.directory(
+            name=f"Ensure {path} exists",
+            path=path,
+            user="root",
+            group=group,
+            mode=mode,
+            _sudo=True,
+        )
+
+    changed = False
+    unit_changed = False
+    managed_paths: set[str] = set()
+
+    for managed in planned:
+        managed_paths.add(managed.path)
+        result = files.template(
+            name=f"Write {managed.path}",
+            src=get_template_path(managed.template),
+            dest=managed.path,
+            user=managed.user,
+            group=managed.group,
+            mode=managed.mode,
+            create_remote_dir=False,
+            jinja_env_kwargs={
+                "loader": get_template_loader(),
+                "autoescape": False,
+                "trim_blocks": True,
+                "lstrip_blocks": True,
+            },
+            _sudo=True,
+            **managed.context,
+        )
+        changed = changed or result.will_change
+        if managed.path.endswith(_SERVICE):
+            unit_changed = unit_changed or result.will_change
+
+    _remove_stale(managed_paths)
+
+    systemd_ops.service(
+        name="Manage the nftables service",
+        service=_SERVICE,
+        running=True,
+        enabled=config.boot_enabled,
+        restarted=changed and config.autoreload,
+        daemon_reload=unit_changed,
+        _sudo=True,
+    )
+
+
+def _remove_stale(managed_paths: set[str]) -> None:
+    """Remove files from ``include.d`` that the deployment does not manage.
+
+    Args:
+        managed_paths: The paths the deployment installs this run.
+    """
+    existing = host.get_fact(FindFiles, path=INCLUDE_DIR, fname="*.nft") or []
+    for path in existing:
+        if path not in managed_paths:
+            files.file(
+                name=f"Remove stale {path}",
+                path=path,
+                present=False,
+                _sudo=True,
+            )

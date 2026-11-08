@@ -1,0 +1,24 @@
+{#
+    The prelude that removes the managed table before the ruleset loads.
+
+    When ``enforce_entire_ruleset`` is set, the whole ruleset is flushed.
+    Otherwise only the managed table is removed, so unrelated tables (such
+    as another tool's) survive a reload.
+
+    Context:
+        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
+#}
+{% if config.enforce_entire_ruleset %}
+# Enforce/flush the entire ruleset as per
+# nftables.enforce_entire_ruleset
+flush ruleset
+{% else %}
+# As per nftables.enforce_entire_ruleset,
+# only manage the {{ config.table_name }} table
+table ip {{ config.table_name }}
+delete table ip {{ config.table_name }}
+table ip6 {{ config.table_name }}
+delete table ip6 {{ config.table_name }}
+table inet {{ config.table_name }}
+delete table inet {{ config.table_name }}
+{% endif %}

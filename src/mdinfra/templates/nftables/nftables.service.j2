@@ -1,0 +1,29 @@
+{#
+    The modernised nftables systemd unit.
+
+    Debian's stock unit loads the ruleset after the network comes up. This
+    unit loads it before the network, so there is no unfiltered window. It
+    reuses the split between the flush prelude and the ruleset.
+
+    Context:
+        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
+#}
+[Unit]
+Description=nftables manager
+Documentation=man:nft(8) https://wiki.nftables.org
+Wants=network-pre.target
+Before=network-pre.target shutdown.target libvirtd.service
+Conflicts=shutdown.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ProtectHome=true
+ProtectSystem=full
+ExecStart=/usr/sbin/nft -f /etc/nftables/flush.nft
+ExecStart=/usr/sbin/nft -f /etc/nftables/ruleset.nft
+ExecStop=/usr/sbin/nft -f /etc/nftables/flush.nft
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,30 @@
+{#
+    Macros shared by the nftables templates.
+
+    Import them with ``{% import "nftables/_macros.j2" as nft %}``.
+#}
+
+{#
+    Render a dynamic address set used to rate-limit logging.
+
+    Args:
+        name:    The set name.
+        family:  ``ipv4_addr`` or ``ipv6_addr``.
+        timeout: The set entry timeout, e.g. ``3h``.
+#}
+{% macro log_limit_set(name, family, timeout) -%}
+set {{ name }} { type {{ family }}; flags dynamic; timeout {{ timeout }}; }
+{%- endmacro %}
+
+{#
+    Render the two log-limit statements that precede a verdict.
+
+    Args:
+        family:  The address family keyword, ``ip`` or ``ip6``.
+        setname: The dynamic set to add the source address to.
+        rate:    The log rate limit, e.g. ``1/hour burst 5 packets``.
+        prefix:  The log prefix, e.g. ``[drop] ``.
+#}
+{% macro log_limit(family, setname, rate, prefix) -%}
+meta pkttype host add @{{ setname }} { {{ family }} saddr limit rate {{ rate }} } log prefix "{{ prefix }}"
+{%- endmacro %}

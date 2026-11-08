@@ -1,0 +1,27 @@
+{#
+    The accounting table.
+
+    It is separate from the filter table. Counters record every packet that
+    enters and leaves the host, before and after filtering.
+
+    Context:
+        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
+#}
+table inet accounting
+flush table inet accounting
+
+table inet accounting {
+
+    counter counter_in {}
+    counter counter_out {}
+
+    chain incoming {
+        type filter hook prerouting priority -500; policy accept;
+        counter name counter_in
+    }
+
+    chain outgoing {
+        type filter hook postrouting priority 500; policy accept;
+        counter name counter_out
+    }
+}

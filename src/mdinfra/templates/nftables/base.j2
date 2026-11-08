@@ -1,0 +1,21 @@
+{#
+    Base nftables table.
+
+    Child templates fill the blocks below. The leading comments and the
+    surrounding ``table`` statement live here so every managed table shares
+    them.
+
+    Context (blocks):
+        table_family:  The family, e.g. ``inet`` or ``ip``.
+        table_name:    The name of the table.
+        table_sets:    The ``set`` declarations inside the table.
+        table_chains:  The ``chain`` declarations inside the table.
+        table_includes: The ``include`` lines that follow the table statement.
+#}
+{% block header %}{% endblock %}
+
+table {{ table_family }} {{ table_name }} {
+{% block sets %}{% endblock %}
+{% block chains %}{% endblock %}
+}
+{% block includes %}{% endblock %}

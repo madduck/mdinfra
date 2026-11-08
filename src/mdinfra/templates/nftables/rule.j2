@@ -1,0 +1,11 @@
+{#
+    One generated rule, written to a file in ``include.d``.
+
+    The rule name is recorded in a comment so a human can find the source.
+
+    Context:
+        rule: A :class:`mdinfra.nftables.DportRule`.
+#}
+# rule: {{ rule.name }}
+#
+{{ rule.to_command() }}
