@@ -2,8 +2,9 @@
     The built-in rule that accepts incoming SSH.
 
     It matches only the SYN packet, so the connection-tracking state machine
-    accepts the rest of the connection. Per-source address sets are available
-    to e.g. open `mosh` ports only for those that have had SSH sessions.
+    accepts the rest of the connection. The per-source address sets it fills
+    are used by the mosh rule (``21-mosh.nft``) to open mosh for those hosts
+    that have had SSH sessions.
 
     Context:
         config: The :class:`mdinfra.nftables.NftablesConfig` for the host.

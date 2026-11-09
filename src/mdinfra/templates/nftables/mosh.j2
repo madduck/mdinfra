@@ -1,0 +1,23 @@
+{#
+    The built-in rule that opens mosh for known SSH sources.
+
+    mosh uses UDP ports 60000–61000. The rule only accepts packets from the
+    source addresses that the SSH rule records in
+    ``recent_ssh_connections4`` and ``recent_ssh_connections6``, so mosh works
+    for hosts that have logged in over SSH.
+
+    This file is installed as ``21-mosh.nft``, after ``20-ssh.nft``, so the
+    sets it references exist.
+
+    Context:
+        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
+#}
+table inet {{ config.table_name }} {
+
+    chain input_new {
+        ip saddr @recent_ssh_connections4 udp dport 60000-61000 \
+            counter accept comment "mosh from known SSH sources"
+        ip6 saddr @recent_ssh_connections6 udp dport 60000-61000 \
+            counter accept comment "mosh from known SSH sources"
+    }
+}

@@ -148,6 +148,24 @@ def test_ensure_installs_proto41_when_configured() -> None:
     assert _ran(state, "chmod 440 /etc/nftables/include.d/10-proto41.nft")
 
 
+def test_ensure_installs_mosh_when_configured() -> None:
+    """The mosh rule is installed when host data enables it."""
+    state = _state({"mosh": True})
+    add_deploy(state, nftables.ensure)
+    run_ops(state)
+
+    assert _ran(state, "chmod 440 /etc/nftables/include.d/21-mosh.nft")
+
+
+def test_ensure_skips_mosh_by_default() -> None:
+    """The mosh rule is absent unless host data enables it."""
+    state = _state()
+    add_deploy(state, nftables.ensure)
+    run_ops(state)
+
+    assert not _ran(state, "21-mosh.nft")
+
+
 def test_ensure_skips_proto41_by_default() -> None:
     """The proto41 rule is absent unless host data enables it."""
     state = _state()

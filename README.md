@@ -168,6 +168,7 @@ The `nftables` mapping holds the firewall settings:
 | `accept_output` | `true` | Accept outgoing traffic by default. |
 | `reject_instead_of_drop` | `false` | Reject instead of drop. |
 | `openports` | `[]` | Ports to open (see below). |
+| `mosh` | `false` | Install the built-in mosh rule. |
 | `chain_priority` | `"filter - 1"` | Filter-chain hook priority. |
 | `enforce_entire_ruleset` | `false` | Flush all tables on reload. |
 | `autoreload` | `true` | Restart the unit on file changes. |
@@ -201,6 +202,10 @@ hosts = [
     ),
 ]
 ```
+
+Set `mosh` to `true` to install a built-in rule that opens the mosh UDP ports
+(60000–61000) to the source addresses that the SSH rule records. mosh needs
+`accept_incoming_ssh`, so the deployment rejects `mosh` without it.
 
 ## Legalese
 

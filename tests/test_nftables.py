@@ -84,6 +84,7 @@ def test_config_defaults() -> None:
     assert config.accept_output is True
     assert config.reject_instead_of_drop is False
     assert config.openports == ()
+    assert config.mosh is False
     assert config.chain_priority == "filter - 1"
     assert config.enforce_entire_ruleset is False
     assert config.autoreload is True
@@ -138,6 +139,12 @@ def test_config_rejects_non_boolean() -> None:
     """A boolean setting must be a boolean."""
     with pytest.raises(ValueError, match="nftables.accept_output must be a boolean"):
         NftablesConfig.from_host_data({"accept_output": "yes"})
+
+
+def test_config_rejects_mosh_without_ssh() -> None:
+    """mosh depends on the sets the SSH rule installs."""
+    with pytest.raises(ValueError, match="nftables.mosh requires"):
+        NftablesConfig.from_host_data({"mosh": True, "accept_incoming_ssh": False})
 
 
 def test_config_drop_verdict() -> None:
@@ -386,6 +393,19 @@ def test_managed_files_optional_rules() -> None:
 
     assert f"{INCLUDE_DIR}/10-proto41.nft" in paths
     assert f"{INCLUDE_DIR}/20-ssh.nft" not in paths
+
+
+def test_managed_files_mosh_rule() -> None:
+    """The mosh rule is planned only when host data enables it."""
+    without = NftablesConfig.from_host_data({})
+    assert f"{INCLUDE_DIR}/21-mosh.nft" not in [
+        managed.path for managed in managed_files(without, ())
+    ]
+
+    with_mosh = NftablesConfig.from_host_data({"mosh": True})
+    mosh = {managed.path: managed for managed in managed_files(with_mosh, ())}
+
+    assert mosh[f"{INCLUDE_DIR}/21-mosh.nft"].template == "nftables/mosh.j2"
 
 
 def test_managed_files_includes_generated_rules() -> None:

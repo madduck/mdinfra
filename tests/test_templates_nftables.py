@@ -161,6 +161,16 @@ def test_ssh_rule_uses_rate_limited_sets() -> None:
     assert "tcp flags syn tcp dport 22 counter jump incoming_ssh" in rendered
 
 
+def test_mosh_rule_opens_mosh_for_ssh_sources() -> None:
+    """The mosh rule accepts mosh only from the recorded SSH sources."""
+    rendered = render_template(
+        "nftables/mosh.j2", config=NftablesConfig.from_host_data({})
+    )
+
+    assert "ip saddr @recent_ssh_connections4 udp dport 60000-61000" in rendered
+    assert "ip6 saddr @recent_ssh_connections6 udp dport 60000-61000" in rendered
+
+
 def test_accounting_table() -> None:
     """The accounting table counts packets in and out."""
     rendered = render_template(
