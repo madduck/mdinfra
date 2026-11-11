@@ -13,6 +13,7 @@ from shlex import quote
 from pyinfra.api.deploy import deploy
 from pyinfra.context import host
 from pyinfra.operations import apt, files, systemd
+from pyinfra.operations.util import any_changed
 
 from ..nftables import INCLUDE_DIR, NftablesConfig
 from ..util import get_template_loader, get_template_path
@@ -150,6 +151,6 @@ def ensure() -> None:
 
     systemd.daemon_reload(
         name="Load the libvirt firewall ordering and restoration units",
-        _if=lambda: any(unit.did_change() for unit in systemd_units),
+        _if=any_changed(*systemd_units),
         _sudo=True,
     )
