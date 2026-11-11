@@ -19,6 +19,7 @@ from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
+from pyinfra.operations import files
 
 from mdinfra.deploys import libvirt_daemon
 from mdinfra.util import render_template
@@ -29,7 +30,9 @@ RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
 
 
 def _commands(
-    contents: dict[str, str] | None = None, backend: str | None = None
+    contents: dict[str, str] | None = None,
+    backend: str | None = None,
+    data: dict[str, Any] | None = None,
 ) -> list[str]:
     """Run the deployment and return the commands sent to the fake host."""
     responses: dict[Any, Any] = {
@@ -38,6 +41,12 @@ def _commands(
         "systemctl": "inactive",
     }
     for path, content in (contents or {}).items():
+        block = re.search(
+            r"# BEGIN PYINFRA BLOCK\n(.*?)# END PYINFRA BLOCK", content, re.DOTALL
+        )
+        responses[re.compile(rf"^awk .* {re.escape(path)} \|\|")] = (
+            block.group(1) if block else ""
+        )
         responses[re.compile(rf"stat .*{re.escape(path)}")] = (
             f"user=root group=root mode=-rw-r--r-- "
             f"atime=0 mtime=0 ctime=0 size={len(content)} '{path}'"
@@ -55,6 +64,7 @@ def _commands(
                         "fake_responses": responses,
                         "fake_delay": 0,
                         "fake_delay_jitter": 0,
+                        **(data or {}),
                     },
                 )
             ],
@@ -139,11 +149,65 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
         (DROP_IN, "644"),
         ("/usr/local/sbin/restore-nftables", "755"),
         (RESTORE_UNIT, "644"),
+        ("/etc/default/libvirt-guests.local", "644"),
     ],
 )
 def test_installs_templates(path: str, mode: str) -> None:
     """Install executable hooks and read-only configuration files."""
     assert any(f"chmod {mode} {path}" in command for command in _commands())
+
+
+@pytest.mark.parametrize("original", ["", "# Keep this comment\nON_BOOT=start\n"])
+def test_sources_guest_defaults_at_top(tmp_path: Path, original: str) -> None:
+    """Prepend the local defaults source and preserve existing configuration."""
+    remote_path = "/etc/default/libvirt-guests"
+    path = tmp_path / "libvirt-guests"
+    path.write_text(original, encoding="utf-8")
+    commands = _commands({remote_path: original})
+    edit = next(
+        command
+        for command in commands
+        if command.startswith('OUT="') and remote_path in command
+    )
+    # Redirect the edit target but keep the sourced .local path unchanged.
+    edit = re.sub(rf"{re.escape(remote_path)}(?!\.local)", quote(str(path)), edit)
+    subprocess.run(  # nosec B603, B607
+        ["sh", "-c", edit],
+        check=True,
+    )
+    updated = path.read_text(encoding="utf-8")
+    assert updated == (
+        "# BEGIN PYINFRA BLOCK\n"
+        ". /etc/default/libvirt-guests.local\n"
+        "# END PYINFRA BLOCK\n"
+        f"{original}"
+    )
+    commands = _commands({remote_path: updated})
+    assert not any(
+        command.startswith('OUT="') and remote_path in command for command in commands
+    )
+
+
+def test_renders_guest_defaults_from_host_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Upload the local file rendered from the nested libvirt host data."""
+    # The fake connector discards uploads, so capture the template context.
+    original = files.template
+    rendered: list[str] = []
+
+    def template(**kwargs: Any) -> Any:
+        if kwargs["dest"] == "/etc/default/libvirt-guests.local":
+            rendered.append(
+                render_template(
+                    "libvirt/libvirt-guests.local.j2",
+                    libvirt_guests_defaults=kwargs["libvirt_guests_defaults"],
+                    shell_quote=kwargs["shell_quote"],
+                )
+            )
+        return original(**kwargs)
+
+    monkeypatch.setattr(files, "template", template)
+    _commands(data={"libvirt": {"libvirt-guests": {"defaults": {"ON_BOOT": "ignore"}}}})
+    assert "ON_BOOT=ignore\n" in rendered[0]
 
 
 def test_creates_local_sbin() -> None:

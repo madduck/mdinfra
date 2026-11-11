@@ -36,6 +36,11 @@ def ensure() -> None:
     bridge interfaces in the firewall set. It defaults to an empty list.
     Hooks add and remove interfaces when libvirt starts and stops networks.
     The table name comes from ``nftables.table_name``.
+
+    Render ``libvirt.libvirt-guests.defaults`` as shell variable assignments in
+    ``/etc/default/libvirt-guests.local``. Source it at the top of
+    ``/etc/default/libvirt-guests``, preserving the rest of that file.
+    Values are literal text. Later assignments in the main file take precedence.
     """
     config = NftablesConfig.from_host_data(host.data.get("nftables", {}) or {})
     libvirt_data = host.data.get("libvirt_daemon", {}) or {}
@@ -84,6 +89,10 @@ def ensure() -> None:
         "table_name": config.table_name,
         "shell_table_name": quote(config.table_name),
         "bridge_interfaces": libvirt_data.get("bridge_interfaces", []),
+        "libvirt_guests_defaults": host.data.get("libvirt", {})
+        .get("libvirt-guests", {})
+        .get("defaults", {}),
+        "shell_quote": quote,
     }
     systemd_units = []
     for template, path, group, mode in (
@@ -108,6 +117,12 @@ def ensure() -> None:
         ),
         ("libvirt-nftables-restore.service.j2", _RESTORE_UNIT, "root", "0644"),
         ("run-before-libvirtd.conf.j2", _DROP_IN, "root", "0644"),
+        (
+            "libvirt-guests.local.j2",
+            "/etc/default/libvirt-guests.local",
+            "root",
+            "0644",
+        ),
     ):
         installed = files.template(
             name=f"Write {path}",
@@ -123,6 +138,15 @@ def ensure() -> None:
         )
         if path in (_DROP_IN, _RESTORE_UNIT):
             systemd_units.append(installed)
+
+    files.block(
+        name="Source local libvirt guest defaults before the main configuration",
+        path="/etc/default/libvirt-guests",
+        content=". /etc/default/libvirt-guests.local",
+        before=True,
+        after=True,
+        _sudo=True,
+    )
 
     systemd.daemon_reload(
         name="Load the libvirt firewall ordering and restoration units",

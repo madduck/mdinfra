@@ -14,6 +14,52 @@ import pytest
 from mdinfra.util import render_template
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ignore",
+        "",
+        "two words",
+        "single' and double\" quotes",
+        "$(exit 1)`exit 1`$HOME",
+        30,
+    ],
+)
+def test_guest_defaults_preserve_values(tmp_path: Path, value: str | int) -> None:
+    """Source each value as literal shell text without command expansion."""
+    path = tmp_path / "libvirt-guests.local"
+    path.write_text(
+        render_template(
+            "libvirt/libvirt-guests.local.j2",
+            libvirt_guests_defaults={"ON_BOOT": value, "ON_SHUTDOWN": "shutdown"},
+            shell_quote=quote,
+        ),
+        encoding="utf-8",
+    )
+    # Source only the temporary configuration rendered by this test.
+    result = subprocess.run(  # nosec B603, B607
+        [
+            "sh",
+            "-ec",
+            '. "$1"; printf "%s\\n" "$ON_BOOT" "$ON_SHUTDOWN"',
+            "sh",
+            str(path),
+        ],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert result.stdout == f"{value}\nshutdown\n"
+
+
+def test_guest_defaults_can_be_empty() -> None:
+    """An empty mapping produces no assignments."""
+    rendered = render_template(
+        "libvirt/libvirt-guests.local.j2", libvirt_guests_defaults={}, shell_quote=quote
+    )
+    assert all(not line or line.startswith("#") for line in rendered.splitlines())
+
+
 def test_firewall_delegates_forwarding() -> None:
     """The include uses the selected table and initial bridge interfaces."""
     rendered = render_template(

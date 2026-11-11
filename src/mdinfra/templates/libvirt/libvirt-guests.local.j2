@@ -1,0 +1,4 @@
+# Managed by mdinfra. Changes will be overwritten.
+{% for variable, value in libvirt_guests_defaults.items() %}
+{{ variable }}={{ shell_quote(value | string) }}
+{% endfor %}

@@ -244,7 +244,7 @@ from mdinfra.deploys import libvirt_daemon
 libvirt_daemon.ensure()
 ```
 
-The deployment renders six templates from `src/mdinfra/templates/libvirt`:
+The deployment renders seven templates from `src/mdinfra/templates/libvirt`:
 
 - `libvirt-hook.sh.j2` installs `/etc/libvirt/hooks/network`.
 - `integration-with-nft.sh.j2` installs
@@ -256,6 +256,39 @@ The deployment renders six templates from `src/mdinfra/templates/libvirt`:
 - `restore-nftables.sh.j2` installs `/usr/local/sbin/restore-nftables`.
 - `libvirt-nftables-restore.service.j2` installs
   `/etc/systemd/system/libvirt-nftables-restore.service`.
+- `libvirt-guests.local.j2` installs `/etc/default/libvirt-guests.local`.
+
+The deployment adds a managed block at the top of `/etc/default/libvirt-guests`
+to source `/etc/default/libvirt-guests.local`. It preserves the rest of the main
+file. Assignments later in the main file take precedence over the local defaults.
+
+Set `libvirt.libvirt-guests.defaults` to a mapping of shell variable names to
+values:
+
+```python
+hosts = [
+    (
+        "hypervisor.example.org",
+        {
+            "libvirt": {
+                "libvirt-guests": {
+                    "defaults": {
+                        "ON_BOOT": "ignore",
+                        "ON_SHUTDOWN": "shutdown",
+                        "SHUTDOWN_TIMEOUT": 300,
+                    },
+                },
+            },
+        },
+    ),
+]
+```
+
+The template writes one assignment per entry. It converts values to strings and
+quotes them for the shell. Values are literal text, so shell variables and
+commands in values do not expand. Use valid shell variable names as keys.
+An omitted or empty mapping produces a local file without assignments.
+The deployment installs this file as `root:root` with mode `0644`.
 
 The dispatcher and network hook are executable. The helper has no `.sh`
 extension because `run-parts` skips filenames that contain dots.
