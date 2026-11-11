@@ -171,6 +171,7 @@ The `nftables` mapping holds the firewall settings:
 | `mosh` | `false` | Install the built-in mosh rule. |
 | `chain_priority` | `"filter - 1"` | Filter-chain hook priority. |
 | `enforce_entire_ruleset` | `false` | Flush all tables on reload. |
+| `enforce_include_dir` | `false` | Remove unmanaged includes (see below). |
 | `autoreload` | `true` | Restart the unit on file changes. |
 | `boot_enabled` | `true` | Enable the unit at boot. |
 | `table_name` | `"filter"` | The name of the managed table. |
@@ -179,6 +180,12 @@ Set `accept_incoming_proto41` to `true` to accept IPv6-in-IP from any
 source, or to a source address or network to restrict it. Set
 `enforce_entire_ruleset` to `true` to flush the whole ruleset on reload
 instead of only the managed table.
+
+By default, the deployment preserves files in `/etc/nftables/include.d` that
+it does not install. Set `enforce_include_dir` to `true` to remove unmanaged
+`*.nft` files from that directory. This also removes rules installed by other
+deployments. Without enforcement, rules remain after their host-data entries
+are removed or disabled. Remove those include files manually if needed.
 
 The `nftables.openports` list holds the ports to open. Each entry is
 `port[/protocol[/interface]] [comment]`, where `protocol` is `tcp`, `udp`, a
@@ -222,12 +229,13 @@ libvirt_daemon.ensure()
 
 The deployment renders four templates from `src/mdinfra/templates/libvirt`:
 
-| Template | Installed path |
-| --- | --- |
-| `libvirt-hook.sh.j2` | `/etc/libvirt/hooks/network` |
-| `integration-with-nft.sh.j2` | `/etc/libvirt/hooks/network.d/integration-with-nft` |
-| `integrate-with-libvirt.nft.j2` | `/etc/nftables/include.d/20-libvirt.nft` |
-| `run-before-libvirtd.conf.j2` | `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf` |
+- `libvirt-hook.sh.j2` installs `/etc/libvirt/hooks/network`.
+- `integration-with-nft.sh.j2` installs
+  `/etc/libvirt/hooks/network.d/integration-with-nft`.
+- `integrate-with-libvirt.nft.j2` installs
+  `/etc/nftables/include.d/20-libvirt.nft`.
+- `run-before-libvirtd.conf.j2` installs
+  `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf`.
 
 The dispatcher and network hook are executable. The helper has no `.sh`
 extension because `run-parts` skips filenames that contain dots.
@@ -238,7 +246,8 @@ interfaces to libvirt's own firewall rules.
 
 This integration needs the firewall scaffold from `mdinfra.deploys.nftables`.
 Both the hook and the include use `nftables.table_name`, which defaults to
-`filter`. The nftables deployment preserves `20-libvirt.nft` during cleanup.
+`filter`. Keep `nftables.enforce_include_dir` set to `false` so that the
+nftables deployment preserves the libvirt include.
 The systemd drop-in orders nftables before `libvirtd.service`.
 
 The initial interface set is empty. Set `libvirt_daemon.bridge_interfaces` to

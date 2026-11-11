@@ -41,9 +41,9 @@ def ensure() -> None:
     """Configure the host firewall with nftables.
 
     The deployment installs the ``nftables`` package, writes the ruleset
-    scaffold and the generated rules, removes stale files from ``include.d``,
-    and installs and starts a systemd unit that loads the ruleset before the
-    network comes up.
+    scaffold and the generated rules, and installs and starts a systemd unit
+    that loads the ruleset before the network comes up. It preserves unmanaged
+    files in ``include.d`` unless ``nftables.enforce_include_dir`` is set.
 
     All parameters, including the ports to open, come from the ``nftables``
     host data. The ``files.template`` operation renders each managed file
@@ -102,7 +102,8 @@ def ensure() -> None:
         if managed.path.endswith(_SERVICE):
             unit_changed = unit_changed or result.will_change
 
-    _remove_stale(managed_paths)
+    if config.enforce_include_dir:
+        _remove_stale(managed_paths)
 
     systemd_ops.service(
         name="Manage the nftables service",
@@ -116,14 +117,14 @@ def ensure() -> None:
 
 
 def _remove_stale(managed_paths: set[str]) -> None:
-    """Remove stale includes, except the libvirt deployment's integration file.
+    """Remove files from ``include.d`` that the deployment does not manage.
 
     Args:
         managed_paths: The paths the deployment installs this run.
     """
     existing = host.get_fact(FindFiles, path=INCLUDE_DIR, fname="*.nft") or []
     for path in existing:
-        if path not in managed_paths and path != f"{INCLUDE_DIR}/20-libvirt.nft":
+        if path not in managed_paths:
             files.file(
                 name=f"Remove stale {path}",
                 path=path,

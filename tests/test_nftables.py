@@ -87,6 +87,7 @@ def test_config_defaults() -> None:
     assert config.mosh is False
     assert config.chain_priority == "filter - 1"
     assert config.enforce_entire_ruleset is False
+    assert config.enforce_include_dir is False
     assert config.autoreload is True
     assert config.boot_enabled is True
     assert config.table_name == "filter"
@@ -107,6 +108,7 @@ def test_config_reads_host_data() -> None:
             "openports": ["22"],
             "chain_priority": "filter",
             "enforce_entire_ruleset": True,
+            "enforce_include_dir": True,
             "autoreload": False,
             "boot_enabled": False,
             "table_name": "firewall",
@@ -124,6 +126,7 @@ def test_config_reads_host_data() -> None:
     assert config.openports == ("22",)
     assert config.chain_priority == "filter"
     assert config.enforce_entire_ruleset is True
+    assert config.enforce_include_dir is True
     assert config.autoreload is False
     assert config.boot_enabled is False
     assert config.table_name == "firewall"
@@ -139,6 +142,14 @@ def test_config_rejects_non_boolean() -> None:
     """A boolean setting must be a boolean."""
     with pytest.raises(ValueError, match="nftables.accept_output must be a boolean"):
         NftablesConfig.from_host_data({"accept_output": "yes"})
+
+
+def test_config_rejects_non_boolean_enforce_include_dir() -> None:
+    """Include-directory enforcement requires a boolean value."""
+    with pytest.raises(
+        ValueError, match="nftables.enforce_include_dir must be a boolean"
+    ):
+        NftablesConfig.from_host_data({"enforce_include_dir": "yes"})
 
 
 def test_config_rejects_mosh_without_ssh() -> None:

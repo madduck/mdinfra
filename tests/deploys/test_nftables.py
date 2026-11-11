@@ -7,6 +7,7 @@ import re
 from typing import Any, cast
 from unittest.mock import patch
 
+import pytest
 from pyinfra.api.config import Config
 from pyinfra.api.connect import connect_all
 from pyinfra.api.deploy import add_deploy
@@ -175,20 +176,21 @@ def test_ensure_skips_proto41_by_default() -> None:
     assert not _ran(state, "10-proto41.nft")
 
 
-def test_ensure_removes_stale_include_files() -> None:
-    """A file in include.d that the deployment does not manage is removed."""
-    state = _state(found=f"{INCLUDE_DIR}/99-stale.nft")
+@pytest.mark.parametrize("filename", ["99-stale.nft", "20-libvirt.nft"])
+def test_ensure_removes_stale_include_files(filename: str) -> None:
+    """Enforcement removes every include that the deployment does not manage."""
+    state = _state({"enforce_include_dir": True}, found=f"{INCLUDE_DIR}/{filename}")
     add_deploy(state, nftables.ensure)
     run_ops(state)
 
-    removals = [cmd for cmd in _commands(state) if "99-stale.nft" in cmd]
+    removals = [cmd for cmd in _commands(state) if filename in cmd]
     assert removals
     assert any(cmd.startswith("rm -f ") for cmd in removals)
 
 
 def test_ensure_keeps_managed_include_files() -> None:
-    """A file the deployment manages is not removed, even when found."""
-    state = _state(found=f"{INCLUDE_DIR}/20-ssh.nft")
+    """Enforcement preserves files that the deployment manages."""
+    state = _state({"enforce_include_dir": True}, found=f"{INCLUDE_DIR}/20-ssh.nft")
     add_deploy(state, nftables.ensure)
     run_ops(state)
 
@@ -197,15 +199,25 @@ def test_ensure_keeps_managed_include_files() -> None:
     )
 
 
-def test_ensure_keeps_libvirt_include() -> None:
-    """The libvirt deployment owns its include file, so retain it."""
-    state = _state(found=f"{INCLUDE_DIR}/20-libvirt.nft")
+@pytest.mark.parametrize("data", [{}, {"enforce_include_dir": False}])
+@pytest.mark.parametrize("filename", ["99-external.nft", "20-libvirt.nft"])
+def test_ensure_keeps_unmanaged_includes(data: dict[str, Any], filename: str) -> None:
+    """Without enforcement, the deployment preserves other include files."""
+    state = _state(data, found=f"{INCLUDE_DIR}/{filename}")
     add_deploy(state, nftables.ensure)
     run_ops(state)
 
-    assert not any(
-        cmd.startswith("rm") and "20-libvirt.nft" in cmd for cmd in _commands(state)
-    )
+    assert not any(cmd.startswith("rm") and filename in cmd for cmd in _commands(state))
+    assert not any(cmd.startswith("find ") for cmd in _commands(state))
+
+
+def test_ensure_enforces_an_empty_include_directory() -> None:
+    """Enforcement accepts an include directory without existing files."""
+    state = _state({"enforce_include_dir": True})
+    add_deploy(state, nftables.ensure)
+    run_ops(state)
+
+    assert not any(cmd.startswith("rm") for cmd in _commands(state))
 
 
 def test_ensure_does_not_reload_when_content_matches() -> None:
