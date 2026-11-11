@@ -165,3 +165,96 @@ def test_dispatcher_without_parts_directory(tmp_path: Path) -> None:
         check=True,
     )
     assert "nothing to do" in result.stderr
+
+
+def test_restoration_runs_after_nftables_without_blocking_it() -> None:
+    """Restart the restoration service with nftables, after both daemons start."""
+    drop_in = render_template("libvirt/run-before-libvirtd.conf.j2")
+    unit = render_template("libvirt/libvirt-nftables-restore.service.j2")
+    assert "Before=libvirtd.service" in drop_in
+    assert "Wants=libvirt-nftables-restore.service" in drop_in
+    assert "ExecStartPost" not in drop_in
+    assert "Requires=nftables.service" in unit
+    assert "After=nftables.service libvirtd.service virtnetworkd.service" in unit
+    assert "PartOf=nftables.service" in unit
+    assert "Type=oneshot" in unit
+    assert "RemainAfterExit=yes" in unit
+    assert "ExecStart=/usr/local/sbin/restore-nftables" in unit
+
+
+@pytest.mark.parametrize("networks", [[], ["a network", r"back\slash"]])
+def test_restoration_replays_active_networks(
+    tmp_path: Path, networks: list[str]
+) -> None:
+    """Use live network XML and replay only the firewall helper, not all hooks."""
+    result, calls = _run_restore(tmp_path, networks)
+    assert result.returncode == 0, result.stderr
+    assert calls.splitlines() == [
+        "virsh <--connect> <network:///system> <--readonly> <net-list> <--name>",
+        *(
+            line
+            for network in networks
+            for line in (
+                "virsh <--connect> <network:///system> <--readonly> "
+                f"<net-dumpxml> <{network}>",
+                f"hook <{network}> <started> <begin> <->",
+                f'<network><name>{network}</name><bridge name="virbr0"/></network>',
+            )
+        ),
+    ]
+
+
+@pytest.mark.parametrize("failure", ["net-list", "net-dumpxml", "hook"])
+def test_restoration_reports_failures(tmp_path: Path, failure: str) -> None:
+    """Report query and helper failures instead of replaying empty network XML."""
+    result, calls = _run_restore(tmp_path, ["a network"], failure)
+    assert result.returncode != 0
+    if failure != "hook":
+        assert "hook" not in calls
+
+
+def _run_restore(
+    tmp_path: Path, networks: list[str], failure: str = ""
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run restoration with fake virsh and a recording firewall helper."""
+    calls = tmp_path / "calls"
+    calls.write_text("", encoding="utf-8")
+    virsh = tmp_path / "virsh"
+    network_lines = "".join(f"{name}\n" for name in networks) + "\n"
+    virsh.write_text(
+        "#!/bin/sh\n"
+        "{ printf virsh; printf ' <%s>' \"$@\"; printf '\\n'; }"
+        f" >> {quote(str(calls))}\n"
+        f'[ "$4" != {quote(failure or "none")} ] || exit 1\n'
+        'case "$4" in\n'
+        f"  net-list) printf %s {quote(network_lines)} ;;\n"
+        "  net-dumpxml) printf '<network><name>%s</name>"
+        '<bridge name="virbr0"/></network>\\n\' "$5" ;;\n'
+        "  *) exit 2 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    virsh.chmod(0o755)
+    hook = tmp_path / "firewall-hook"
+    hook.write_text(
+        "#!/bin/sh\n"
+        "{ printf hook; printf ' <%s>' \"$@\"; printf '\\n'; cat; }"
+        f" >> {quote(str(calls))}\n"
+        f"exit {1 if failure == 'hook' else 0}\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    restore = tmp_path / "restore"
+    restore.write_text(
+        render_template("libvirt/restore-nftables.sh.j2", nft_hook=quote(str(hook))),
+        encoding="utf-8",
+    )
+    # Run only the trusted script and fake commands in the temporary directory.
+    result = subprocess.run(  # nosec B603, B607
+        ["sh", str(restore)],
+        text=True,
+        capture_output=True,
+        check=False,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+    )
+    return result, calls.read_text(encoding="utf-8")

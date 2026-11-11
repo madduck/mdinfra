@@ -217,7 +217,8 @@ Set `mosh` to `true` to install a built-in rule that opens the mosh UDP ports
 ### libvirt daemon
 
 The `mdinfra.deploys.libvirt_daemon` module installs libvirt with its network
-and nwfilter drivers. Its `ensure` deployment selects the nftables backend in
+and nwfilter drivers, plus `libvirt-clients` for network queries with `virsh`.
+Its `ensure` deployment selects the nftables backend in
 `/etc/libvirt/network.conf` and `/etc/libvirt/nwfilter.conf`.
 It preserves other configuration in both files.
 
@@ -227,7 +228,7 @@ from mdinfra.deploys import libvirt_daemon
 libvirt_daemon.ensure()
 ```
 
-The deployment renders four templates from `src/mdinfra/templates/libvirt`:
+The deployment renders six templates from `src/mdinfra/templates/libvirt`:
 
 - `libvirt-hook.sh.j2` installs `/etc/libvirt/hooks/network`.
 - `integration-with-nft.sh.j2` installs
@@ -236,6 +237,9 @@ The deployment renders four templates from `src/mdinfra/templates/libvirt`:
   `/etc/nftables/include.d/20-libvirt.nft`.
 - `run-before-libvirtd.conf.j2` installs
   `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf`.
+- `restore-nftables.sh.j2` installs `/usr/local/sbin/restore-nftables`.
+- `libvirt-nftables-restore.service.j2` installs
+  `/etc/systemd/system/libvirt-nftables-restore.service`.
 
 The dispatcher and network hook are executable. The helper has no `.sh`
 extension because `run-parts` skips filenames that contain dots.
@@ -248,10 +252,20 @@ This integration needs the firewall scaffold from `mdinfra.deploys.nftables`.
 Both the hook and the include use `nftables.table_name`, which defaults to
 `filter`. Keep `nftables.enforce_include_dir` set to `false` so that the
 nftables deployment preserves the libvirt include.
-The systemd drop-in orders nftables before `libvirtd.service`.
+The systemd drop-in orders nftables before `libvirtd.service` and starts
+`libvirt-nftables-restore.service` after nftables starts. The restoration
+service also restarts when nftables restarts. It waits until nftables and
+any scheduled libvirt daemon starts finish before it queries active networks.
+This separate service avoids waiting for libvirt from within nftables startup.
+
+The restoration script connects to `network:///system` with `virsh` and reads
+live XML for each active network. It calls only `integration-with-nft` with
+`started begin -`, not the dispatcher or other network hooks. The script does
+not restart libvirt or its networks. Restoration runs after nftables starts,
+so guest traffic can be interrupted until the set is restored.
 
 The initial interface set is empty. Set `libvirt_daemon.bridge_interfaces` to
-include bridges that must remain in the set after a firewall reload:
+include bridges immediately when the firewall rules load:
 
 ```python
 hosts = [
@@ -262,14 +276,18 @@ hosts = [
 ]
 ```
 
-A firewall reload replaces the interface set. Bridges added by hooks alone
-remain absent until their networks start again.
+Direct ruleset loads with `nft -f` do not trigger the restoration service.
+After a direct load, run `systemctl restart libvirt-nftables-restore.service`
+to restore active bridges. A failed query marks the restoration service as
+failed. The existing network helper logs nft failures without blocking libvirt.
+This restores only `libvirt_ifaces`, not libvirt’s own firewall tables.
 
-The deployment reloads systemd when the drop-in changes. It does not restart
+The deployment reloads systemd when either unit file changes. It does not restart
 services or load the firewall include into the running ruleset.
 During a maintenance window, load the nftables rules and restart the relevant
 libvirt daemons to activate the backend and discover the new hooks.
-If networks are already active, configure their bridge names before the reload.
+If networks are already active, restart nftables or run the restoration service
+after loading the firewall include.
 Service restarts and firewall changes can interrupt guest traffic.
 
 ## Legalese

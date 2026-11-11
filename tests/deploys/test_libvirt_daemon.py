@@ -21,25 +21,29 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.deploys import libvirt_daemon
+from mdinfra.util import render_template
 
 HOST = "@fake/libvirt"
 DROP_IN = "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf"
+RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
 
 
-def _commands(contents: str | None = None, backend: str | None = None) -> list[str]:
+def _commands(
+    contents: dict[str, str] | None = None, backend: str | None = None
+) -> list[str]:
     """Run the deployment and return the commands sent to the fake host."""
     responses: dict[Any, Any] = {
         "dpkg --version": "dpkg",
         "dpkg -l": "",
         "systemctl": "inactive",
     }
-    if contents is not None:
-        responses[re.compile(rf"stat .*{re.escape(DROP_IN)}")] = (
+    for path, content in (contents or {}).items():
+        responses[re.compile(rf"stat .*{re.escape(path)}")] = (
             f"user=root group=root mode=-rw-r--r-- "
-            f"atime=0 mtime=0 ctime=0 size={len(contents)} '{DROP_IN}'"
+            f"atime=0 mtime=0 ctime=0 size={len(content)} '{path}'"
         )
-        checksum = hashlib.sha1(contents.encode(), usedforsecurity=False).hexdigest()
-        responses["sha1sum"] = f"{checksum}  {DROP_IN}"
+        checksum = hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()
+        responses[re.compile(rf"sha1sum .*{re.escape(path)}")] = f"{checksum}  {path}"
     if backend is not None:
         responses[re.compile(r"grep .*blank")] = backend
     inventory = Inventory(  # type: ignore[no-untyped-call]
@@ -67,7 +71,7 @@ def _commands(contents: str | None = None, backend: str | None = None) -> list[s
 
 
 def test_installs_packages() -> None:
-    """Install all three requested packages."""
+    """Install the daemon, drivers, and client for network queries."""
     commands = _commands()
     install = next(
         command
@@ -78,6 +82,7 @@ def test_installs_packages() -> None:
         "libvirt-daemon",
         "libvirt-daemon-driver-network",
         "libvirt-daemon-driver-nwfilter",
+        "libvirt-clients",
     ):
         assert package in install
 
@@ -132,11 +137,21 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
         ("/etc/libvirt/hooks/network.d/integration-with-nft", "755"),
         ("/etc/nftables/include.d/20-libvirt.nft", "440"),
         (DROP_IN, "644"),
+        ("/usr/local/sbin/restore-nftables", "755"),
+        (RESTORE_UNIT, "644"),
     ],
 )
 def test_installs_templates(path: str, mode: str) -> None:
     """Install executable hooks and read-only configuration files."""
     assert any(f"chmod {mode} {path}" in command for command in _commands())
+
+
+def test_creates_local_sbin() -> None:
+    """Create the root-owned destination directory for the restoration helper."""
+    commands = _commands()
+    assert "mkdir -p /usr/local/sbin" in commands
+    assert "chmod 755 /usr/local/sbin" in commands
+    assert "chown root:root /usr/local/sbin" in commands
 
 
 def test_reloads_systemd_for_new_drop_in() -> None:
@@ -146,7 +161,17 @@ def test_reloads_systemd_for_new_drop_in() -> None:
     assert not any("systemctl restart" in command for command in commands)
 
 
-def test_matching_drop_in_does_not_reload_systemd() -> None:
-    """An unchanged ordering rule does not trigger another daemon reload."""
-    commands = _commands("[Unit]\nBefore=libvirtd.service\n")
-    assert not any("systemctl daemon-reload" in command for command in commands)
+@pytest.mark.parametrize("changed_path", [None, DROP_IN, RESTORE_UNIT])
+def test_reloads_systemd_only_for_changed_units(changed_path: str | None) -> None:
+    """Reload systemd if either unit file changes, but not if both match."""
+    contents = {
+        DROP_IN: render_template("libvirt/run-before-libvirtd.conf.j2"),
+        RESTORE_UNIT: render_template("libvirt/libvirt-nftables-restore.service.j2"),
+    }
+    if changed_path is not None:
+        contents[changed_path] = "# Old configuration\n"
+    commands = _commands(contents)
+    reloads = [command for command in commands if "systemctl daemon-reload" in command]
+    assert len(reloads) == (0 if changed_path is None else 1)
+    assert not any("systemctl restart" in command for command in commands)
+    assert not any("systemctl start" in command for command in commands)

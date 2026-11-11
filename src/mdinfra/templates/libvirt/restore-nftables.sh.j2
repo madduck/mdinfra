@@ -1,0 +1,12 @@
+#!/bin/sh
+# Query libvirt only after nftables finishes, outside libvirt's hook dispatcher.
+set -eu
+
+NETWORKS=$(virsh --connect network:///system --readonly net-list --name)
+while IFS= read -r NETWORK; do
+  [ -n "$NETWORK" ] || continue
+  XML=$(virsh --connect network:///system --readonly net-dumpxml "$NETWORK")
+  printf '%s\n' "$XML" | {{ nft_hook }} "$NETWORK" started begin -
+done <<EOF
+$NETWORKS
+EOF

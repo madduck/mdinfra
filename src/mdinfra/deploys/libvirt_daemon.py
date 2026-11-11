@@ -1,6 +1,7 @@
 """Install libvirt's network daemons and their nftables integration.
 
 The hooks maintain a set of libvirt bridge interfaces in the host firewall.
+A systemd service restores the set after nftables starts or restarts.
 The firewall delegates forwarding on those interfaces to libvirt's own rules.
 Services are not restarted, so the deployment does not interrupt running guests.
 """
@@ -19,6 +20,7 @@ from ..util import get_template_loader, get_template_path
 _HOOK_DIR = "/etc/libvirt/hooks"
 _DROP_IN_DIR = "/etc/systemd/system/nftables.service.d"
 _DROP_IN = f"{_DROP_IN_DIR}/run-before-libvirtd.conf"
+_RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
 
 
 @deploy()
@@ -26,8 +28,9 @@ def ensure() -> None:
     """Install the libvirt daemon with the nftables firewall backend.
 
     Install the network and nwfilter drivers, configure both backends, and
-    install the hooks, firewall include, and systemd ordering rule. Reload
-    systemd when the ordering rule changes. Do not restart services.
+    install the hooks, firewall include, and systemd units. Restore active
+    bridges after nftables starts or restarts, without replaying other hooks.
+    Reload systemd when either unit file changes. Do not restart services.
 
     The ``libvirt_daemon.bridge_interfaces`` host data supplies the initial
     bridge interfaces in the firewall set. It defaults to an empty list.
@@ -43,6 +46,7 @@ def ensure() -> None:
             "libvirt-daemon",
             "libvirt-daemon-driver-network",
             "libvirt-daemon-driver-nwfilter",
+            "libvirt-clients",
         ],
         _sudo=True,
     )
@@ -63,6 +67,7 @@ def ensure() -> None:
         (f"{_HOOK_DIR}/network.d", "root", "0755"),
         (INCLUDE_DIR, "adm", "0770"),
         (_DROP_IN_DIR, "root", "0755"),
+        ("/usr/local/sbin", "root", "0755"),
     ):
         files.directory(
             name=f"Ensure {path} exists",
@@ -75,10 +80,12 @@ def ensure() -> None:
 
     context = {
         "hook_dir": quote(_HOOK_DIR),
+        "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
         "table_name": config.table_name,
         "shell_table_name": quote(config.table_name),
         "bridge_interfaces": libvirt_data.get("bridge_interfaces", []),
     }
+    systemd_units = []
     for template, path, group, mode in (
         ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/network", "root", "0755"),
         (
@@ -93,6 +100,13 @@ def ensure() -> None:
             "adm",
             "0440",
         ),
+        (
+            "restore-nftables.sh.j2",
+            "/usr/local/sbin/restore-nftables",
+            "root",
+            "0755",
+        ),
+        ("libvirt-nftables-restore.service.j2", _RESTORE_UNIT, "root", "0644"),
         ("run-before-libvirtd.conf.j2", _DROP_IN, "root", "0644"),
     ):
         installed = files.template(
@@ -107,9 +121,11 @@ def ensure() -> None:
             **context,
             _sudo=True,
         )
-        if path == _DROP_IN:
-            systemd.daemon_reload(
-                name="Load the nftables ordering rule",
-                _if=installed.did_change,
-                _sudo=True,
-            )
+        if path in (_DROP_IN, _RESTORE_UNIT):
+            systemd_units.append(installed)
+
+    systemd.daemon_reload(
+        name="Load the libvirt firewall ordering and restoration units",
+        _if=lambda: any(unit.did_change() for unit in systemd_units),
+        _sudo=True,
+    )

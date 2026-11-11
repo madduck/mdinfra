@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore libvirt bridges in the host firewall
+Requires=nftables.service
+After=nftables.service libvirtd.service virtnetworkd.service
+PartOf=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/restore-nftables
