@@ -134,6 +134,41 @@ It then masks `user@<uid>.service` through `mdinfra.operations.systemd.mask`.
 The mask operation is idempotent, so running the deployment again does
 nothing.
 
+### Root configuration
+
+The `mdinfra.deploys.rootconfig` module provides the `rootconfig` deployment.
+It syncs a local directory to `/root` and installs command aliases:
+
+```python
+from pathlib import Path
+
+from mdinfra.deploys.rootconfig import rootconfig
+
+rootconfig(
+    homedir=Path("root"),
+    aliases={"ll": "ls -la", "journal": "journalctl -e"},
+)
+```
+
+Both arguments are optional. If `homedir` points to a directory, including
+through a symlink, the deployment copies its contents with `files.sync`.
+It explicitly sets `delete=False` to preserve remote files absent locally.
+If the path is missing or is not a directory, the deployment skips the sync.
+
+Each entry in `aliases` creates a root-owned executable file in
+`/usr/local/sbin` with mode `0755`. For example, `{"ll": "ls -la"}` creates
+`/usr/local/sbin/ll` with these contents:
+
+```sh
+#!/bin/sh
+exec ls -la "$@"
+```
+
+Use filenames as keys and trusted shell commands as values. The deployment
+inserts command values as shell text without quoting or escaping them.
+The script passes its arguments to the command unchanged. Both operations use
+sudo. An omitted or empty alias mapping installs no scripts.
+
 ### nftables firewall
 
 The `mdinfra.deploys.nftables` module manages the host firewall with
