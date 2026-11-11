@@ -207,6 +207,62 @@ Set `mosh` to `true` to install a built-in rule that opens the mosh UDP ports
 (60000–61000) to the source addresses that the SSH rule records. mosh needs
 `accept_incoming_ssh`, so the deployment rejects `mosh` without it.
 
+### libvirt daemon
+
+The `mdinfra.deploys.libvirt_daemon` module installs libvirt with its network
+and nwfilter drivers. Its `ensure` deployment selects the nftables backend in
+`/etc/libvirt/network.conf` and `/etc/libvirt/nwfilter.conf`.
+It preserves other configuration in both files.
+
+```python
+from mdinfra.deploys import libvirt_daemon
+
+libvirt_daemon.ensure()
+```
+
+The deployment renders four templates from `src/mdinfra/templates/libvirt`:
+
+| Template | Installed path |
+| --- | --- |
+| `libvirt-hook.sh.j2` | `/etc/libvirt/hooks/network` |
+| `integration-with-nft.sh.j2` | `/etc/libvirt/hooks/network.d/integration-with-nft` |
+| `integrate-with-libvirt.nft.j2` | `/etc/nftables/include.d/20-libvirt.nft` |
+| `run-before-libvirtd.conf.j2` | `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf` |
+
+The dispatcher and network hook are executable. The helper has no `.sh`
+extension because `run-parts` skips filenames that contain dots.
+The dispatcher passes libvirt's arguments and network XML to each helper.
+The network hook adds the bridge to the `libvirt_ifaces` set on `started` and
+removes it on `stopped`. The forwarding rules delegate traffic on these
+interfaces to libvirt's own firewall rules.
+
+This integration needs the firewall scaffold from `mdinfra.deploys.nftables`.
+Both the hook and the include use `nftables.table_name`, which defaults to
+`filter`. The nftables deployment preserves `20-libvirt.nft` during cleanup.
+The systemd drop-in orders nftables before `libvirtd.service`.
+
+The initial interface set is empty. Set `libvirt_daemon.bridge_interfaces` to
+include bridges that must remain in the set after a firewall reload:
+
+```python
+hosts = [
+    (
+        "hypervisor.example.org",
+        {"libvirt_daemon": {"bridge_interfaces": ["virbr0", "virbr1"]}},
+    ),
+]
+```
+
+A firewall reload replaces the interface set. Bridges added by hooks alone
+remain absent until their networks start again.
+
+The deployment reloads systemd when the drop-in changes. It does not restart
+services or load the firewall include into the running ruleset.
+During a maintenance window, load the nftables rules and restart the relevant
+libvirt daemons to activate the backend and discover the new hooks.
+If networks are already active, configure their bridge names before the reload.
+Service restarts and firewall changes can interrupt guest traffic.
+
 ## Legalese
 
 It is released under the terms of the MIT Licence.

@@ -116,14 +116,14 @@ def ensure() -> None:
 
 
 def _remove_stale(managed_paths: set[str]) -> None:
-    """Remove files from ``include.d`` that the deployment does not manage.
+    """Remove stale includes, except the libvirt deployment's integration file.
 
     Args:
         managed_paths: The paths the deployment installs this run.
     """
     existing = host.get_fact(FindFiles, path=INCLUDE_DIR, fname="*.nft") or []
     for path in existing:
-        if path not in managed_paths:
+        if path not in managed_paths and path != f"{INCLUDE_DIR}/20-libvirt.nft":
             files.file(
                 name=f"Remove stale {path}",
                 path=path,

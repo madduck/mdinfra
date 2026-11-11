@@ -197,6 +197,17 @@ def test_ensure_keeps_managed_include_files() -> None:
     )
 
 
+def test_ensure_keeps_libvirt_include() -> None:
+    """The libvirt deployment owns its include file, so retain it."""
+    state = _state(found=f"{INCLUDE_DIR}/20-libvirt.nft")
+    add_deploy(state, nftables.ensure)
+    run_ops(state)
+
+    assert not any(
+        cmd.startswith("rm") and "20-libvirt.nft" in cmd for cmd in _commands(state)
+    )
+
+
 def test_ensure_does_not_reload_when_content_matches() -> None:
     """When every managed file already matches, the unit is not reloaded."""
     state = _state(contents=_contents())

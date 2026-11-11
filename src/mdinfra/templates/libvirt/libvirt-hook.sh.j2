@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+HOOKDIR={{ hook_dir }}
+BASENAME="${0##*/}"
+PARTSDIR="$HOOKDIR/${BASENAME}.d"
+
+if [ -d "$PARTSDIR" ]; then
+  for arg do
+    set -- "$@" "--arg=$arg"
+    shift
+  done
+  run-parts --verbose --exit-on-error --stdin "$@" -- "$PARTSDIR"
+
+else
+  ME="$(realpath --no-symlinks "$0")"
+  echo >&2 "$ME exists but no $PARTSDIR, so nothing to do!"
+
+fi

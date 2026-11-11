@@ -1,0 +1,14 @@
+table inet {{ table_name }} {
+
+  set libvirt_ifaces {
+    type ifname
+{% if bridge_interfaces %}
+    elements = { {% for bridge in bridge_interfaces %}{{ bridge | tojson }}{{ ", " if not loop.last else "" }}{% endfor %} }
+{% endif %}
+  }
+
+  chain forward_pre {
+    iifname @libvirt_ifaces accept comment "Delegated to libvirt table";
+    oifname @libvirt_ifaces accept comment "Delegated to libvirt table";
+  }
+}
