@@ -11,4 +11,14 @@ table inet {{ table_name }} {
     iifname @libvirt_ifaces accept comment "Delegated to libvirt table";
     oifname @libvirt_ifaces accept comment "Delegated to libvirt table";
   }
+
+  chain input_virt {
+    udp dport { 53, 67, 123 } accept;
+    tcp dport 53 accept;
+    goto drop_policy;
+  }
+
+  chain input_new {
+    iifname @libvirt_ifaces goto input_virt;
+  }
 }
