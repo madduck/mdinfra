@@ -112,7 +112,7 @@ def ensure() -> None:
             "integrate-with-libvirt.nft.j2",
             f"{INCLUDE_DIR}/20-libvirt.nft",
             "adm",
-            "0440",
+            "0660",
         ),
         (
             "restore-nftables.sh.j2",

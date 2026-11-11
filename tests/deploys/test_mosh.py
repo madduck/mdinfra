@@ -83,7 +83,7 @@ def test_installs_package_and_rule() -> None:
     assert "mkdir -p /etc/nftables/include.d" in commands
     assert "chown root:adm /etc/nftables/include.d" in commands
     assert "chmod 770 /etc/nftables/include.d" in commands
-    assert f"chmod 440 {RULE}" in commands
+    assert f"chmod 660 {RULE}" in commands
     assert f"chown root:adm {RULE}" in commands
     assert any("systemctl restart nftables.service" in cmd for cmd in commands)
     assert not any("systemctl daemon-reload" in cmd for cmd in commands)

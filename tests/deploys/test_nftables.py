@@ -133,11 +133,11 @@ def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
     add_deploy(state, nftables.ensure)
     run_ops(state)
 
-    assert _ran(state, "chmod 440 /etc/nftables/ruleset.nft")
-    assert _ran(state, "chmod 440 /etc/nftables/flush.nft")
-    assert _ran(state, "chmod 440 /etc/nftables/include.d/00-accounting.nft")
-    assert _ran(state, "chmod 440 /etc/nftables/include.d/20-ssh.nft")
-    assert _ran(state, "chmod 440 /etc/nftables/include.d/50-openport_tcp_22.nft")
+    assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")
+    assert _ran(state, "chmod 660 /etc/nftables/flush.nft")
+    assert _ran(state, "chmod 660 /etc/nftables/include.d/00-accounting.nft")
+    assert _ran(state, "chmod 660 /etc/nftables/include.d/20-ssh.nft")
+    assert _ran(state, "chmod 660 /etc/nftables/include.d/50-openport_tcp_22.nft")
     assert _ran(state, "systemctl daemon-reload")
     assert _ran(state, "systemctl enable nftables.service")
 
@@ -148,7 +148,7 @@ def test_ensure_installs_proto41_when_configured() -> None:
     add_deploy(state, nftables.ensure)
     run_ops(state)
 
-    assert _ran(state, "chmod 440 /etc/nftables/include.d/10-proto41.nft")
+    assert _ran(state, "chmod 660 /etc/nftables/include.d/10-proto41.nft")
 
 
 def test_ensure_does_not_manage_mosh() -> None:
@@ -255,6 +255,6 @@ def test_ensure_does_not_restart_when_autoreload_is_disabled() -> None:
     add_deploy(state, nftables.ensure)
     run_ops(state)
 
-    assert _ran(state, "chmod 440 /etc/nftables/ruleset.nft")
+    assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")
     assert _ran(state, "systemctl daemon-reload")
     assert not _ran(state, "systemctl restart nftables.service")

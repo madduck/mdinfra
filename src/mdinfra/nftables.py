@@ -306,7 +306,7 @@ class ManagedFile:
     path: str
     template: str
     context: Mapping[str, Any]
-    mode: str = "0440"
+    mode: str = "0660"
     user: str = "root"
     group: str = "adm"
 

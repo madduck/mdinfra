@@ -152,7 +152,7 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
     [
         ("/etc/libvirt/hooks/libvirt-hook.sh", "755"),
         ("/etc/libvirt/hooks/network.d/integration-with-nft", "755"),
-        ("/etc/nftables/include.d/20-libvirt.nft", "440"),
+        ("/etc/nftables/include.d/20-libvirt.nft", "660"),
         (DROP_IN, "644"),
         ("/usr/local/sbin/restore-nftables", "755"),
         (RESTORE_UNIT, "644"),

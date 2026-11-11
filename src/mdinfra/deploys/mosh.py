@@ -47,7 +47,7 @@ def ensure() -> None:
         dest=f"{INCLUDE_DIR}/21-mosh.nft",
         user="root",
         group="adm",
-        mode="0440",
+        mode="0660",
         create_remote_dir=False,
         jinja_env_kwargs={
             "loader": loader,
