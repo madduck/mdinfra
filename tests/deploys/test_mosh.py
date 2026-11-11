@@ -39,7 +39,7 @@ def _state(
         checksum = hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()
         responses[f"sha1sum {RULE}"] = f"{checksum}  {RULE}"
         responses[re.compile(rf"stat .*{re.escape(RULE)}")] = (
-            "user=root group=adm mode=-r--r----- "
+            "user=root group=adm mode=-rw-rw---- "
             f"atime=0 mtime=0 ctime=0 size={len(content.encode())} '{RULE}'"
         )
     inventory = Inventory(  # type: ignore[no-untyped-call]

@@ -55,7 +55,7 @@ def _state(
         group, mode = (
             ("root", "-rw-r--r--")
             if path.endswith(".service")
-            else ("adm", "-r--r-----")
+            else ("adm", "-rw-rw----")
         )
         responses[re.compile(rf"stat .*{re.escape(path)}")] = (
             f"user=root group={group} mode={mode} "
