@@ -4,7 +4,7 @@
 # The network XML is passed on stdin.
 
 SET_NAME="libvirt_ifaces"
-TABLE={{ shell_table_name }}
+TABLE={{ shell_quote(table_name) }}
 
 NETWORK="$1"
 OP="$2"

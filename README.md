@@ -277,25 +277,23 @@ not a firewall `config` object.
 
 ### libvirt daemon
 
-The `mdinfra.deploys.libvirt_daemon` module installs libvirt with its network
+The `mdinfra.deploys.libvirt` module installs libvirt with its network
 and nwfilter drivers, plus `libvirt-clients` for network queries with `virsh`.
-Its `ensure` deployment selects the nftables backend in
+Its `ensure_daemon` deployment selects the nftables backend in
 `/etc/libvirt/network.conf` and `/etc/libvirt/nwfilter.conf`.
 It preserves other configuration in both files.
 
 ```python
-from mdinfra.deploys import libvirt_daemon
+from pyinfra import host
+from mdinfra.deploys import libvirt
 
-libvirt_daemon.ensure(
-    nftables={"table_name": "filter"},
-    libvirt_daemon={"bridge_interfaces": ["virbr0"]},
-    libvirt={"libvirt-guests": {"defaults": {"ON_BOOT": "ignore"}}},
-)
+libvirt.ensure_daemon(host.data.get("libvirt", {}))
 ```
 
-The `nftables`, `libvirt_daemon`, and `libvirt` arguments retain the structure
-of the corresponding host-data mappings. Pass the same firewall settings to
-this deployment and `nftables.ensure`.
+Pass the `libvirt` configuration dictionary explicitly. The deployment does not
+read host data or import the nftables configuration model. Move settings from
+`libvirt_daemon` into `libvirt.daemon`. Keep guest defaults under
+`libvirt.libvirt-guests.defaults`.
 
 The deployment renders seven templates from `src/mdinfra/templates/libvirt`:
 
@@ -325,7 +323,7 @@ Set `libvirt.libvirt-guests.defaults` to a mapping of shell variable names to
 values:
 
 ```python
-libvirt_daemon.ensure(
+libvirt.ensure_daemon(
     libvirt={
         "libvirt-guests": {
             "defaults": {
@@ -351,10 +349,22 @@ The network hook adds the bridge to the `libvirt_ifaces` set on `started` and
 removes it on `stopped`. The forwarding rules delegate traffic on these
 interfaces to libvirt's own firewall rules.
 
-This integration needs the firewall scaffold from `mdinfra.deploys.nftables`.
-Both the hook and the include use `nftables.table_name`, which defaults to
-`filter`. Keep `nftables.enforce_include_dir` set to `false` so that the
-nftables deployment preserves the libvirt include.
+This integration needs an existing inet firewall table with `forward_pre` and
+`drop_policy` chains, plus a chain for new incoming traffic. The scaffold from
+`mdinfra.deploys.nftables` supplies these chains. The `table_name` argument defaults
+to `filter`, and `input_chain_name` defaults to `input_new`. Both the hook and the
+include use the supplied table name. Pass matching names for your firewall:
+
+```python
+libvirt.ensure_daemon(
+    host.data.get("libvirt", {}),
+    table_name="firewall",
+    input_chain_name="incoming",
+)
+```
+
+If you use `mdinfra.deploys.nftables`, keep `nftables.enforce_include_dir` set to
+`false` so that it preserves the libvirt include.
 The systemd drop-in orders nftables before `libvirtd.service` and starts
 `libvirt-nftables-restore.service` after nftables starts. The restoration
 service also restarts when nftables restarts. It waits until nftables and
@@ -367,11 +377,16 @@ live XML for each active network. It calls only `integration-with-nft` with
 not restart libvirt or its networks. Restoration runs after nftables starts,
 so guest traffic can be interrupted until the set is restored.
 
-The initial interface set is empty. Set `libvirt_daemon.bridge_interfaces` to
+The initial interface set is empty. Set `libvirt.daemon.bridge_interfaces` to
 include bridges immediately when the firewall rules load:
 
 ```python
-libvirt_daemon.ensure(libvirt_daemon={"bridge_interfaces": ["virbr0", "virbr1"]})
+hosts = [
+    (
+        "hypervisor.example.org",
+        {"libvirt": {"daemon": {"bridge_interfaces": ["virbr0", "virbr1"]}}},
+    ),
+]
 ```
 
 Direct ruleset loads with `nft -f` do not trigger the restoration service.

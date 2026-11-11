@@ -18,7 +18,7 @@ table inet {{ table_name }} {
     goto drop_policy;
   }
 
-  chain input_new {
+  chain {{ input_chain_name }} {
     iifname @libvirt_ifaces goto input_virt;
   }
 }

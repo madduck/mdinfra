@@ -10,7 +10,6 @@ import subprocess  # nosec B404
 from pathlib import Path
 from shlex import quote
 from typing import Any, cast
-from unittest.mock import patch
 
 import pytest
 from pyinfra.api.config import Config
@@ -21,9 +20,8 @@ from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
-from pyinfra.operations import files
 
-from mdinfra.deploys import libvirt_daemon
+from mdinfra.deploys import libvirt
 from tests import template_env
 
 HOST = "@fake/libvirt"
@@ -36,7 +34,10 @@ def _commands(
     contents: dict[str, str] | None = None,
     backend: str | None = None,
     links: dict[str, str] | None = None,
-    **arguments: Any,
+    libvirt_config: dict[str, Any] | None = None,
+    table_name: str = "filter",
+    input_chain_name: str = "input_new",
+    data: dict[str, Any] | None = None,
 ) -> list[str]:
     """Run the deployment and return the commands sent to the fake host."""
     responses: dict[Any, Any] = {
@@ -78,6 +79,7 @@ def _commands(
                         "libvirt": {
                             "libvirt-guests": {"defaults": {"ON_BOOT": "wrong"}}
                         },
+                        **(data or {}),
                     },
                 )
             ],
@@ -86,7 +88,13 @@ def _commands(
     )
     state = State(inventory, Config())  # type: ignore[no-untyped-call]
     connect_all(state)
-    add_deploy(state, libvirt_daemon.ensure, **arguments)
+    add_deploy(
+        state,
+        libvirt.ensure_daemon,
+        libvirt=libvirt_config or {},
+        table_name=table_name,
+        input_chain_name=input_chain_name,
+    )
     run_ops(state)
     host = inventory.get_host(HOST)
     assert state.results[host].error_ops == 0
@@ -231,8 +239,8 @@ def test_sources_guest_defaults_at_top(tmp_path: Path, original: str) -> None:
     )
 
 
-def test_renders_guest_defaults_from_argument(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Upload the local file rendered from the nested libvirt argument."""
+def test_renders_guest_defaults_from_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Upload the local file rendered from the supplied libvirt configuration."""
     # The fake connector discards uploads, so capture the rendered file.
     original = FakeConnector.put_file
     rendered: list[str] = []
@@ -245,40 +253,66 @@ def test_renders_guest_defaults_from_argument(monkeypatch: pytest.MonkeyPatch) -
         return original(self, filename, remote_filename, **kwargs)
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
-    _commands(libvirt={"libvirt-guests": {"defaults": {"ON_BOOT": "ignore"}}})
+    _commands(libvirt_config={"libvirt-guests": {"defaults": {"ON_BOOT": "ignore"}}})
     assert "ON_BOOT=ignore\n" in rendered[0]
 
 
 @pytest.mark.parametrize(
-    "arguments",
+    ("libvirt_config", "table_name", "input_chain_name", "bridges"),
     [
-        {},
-        {"nftables": None, "libvirt_daemon": None, "libvirt": None},
-        {"nftables": {}, "libvirt_daemon": {}, "libvirt": {}},
+        ({}, "filter", "input_new", []),
+        (
+            {"daemon": {"bridge_interfaces": ["virbr0", "virbr1"]}},
+            "firewall",
+            "incoming",
+            ["virbr0", "virbr1"],
+        ),
     ],
 )
-def test_configuration_defaults_ignore_host_data(arguments: dict[str, Any]) -> None:
-    """Use defaults for omitted or empty arguments despite conflicting host data."""
-    with patch.object(files, "template", wraps=files.template) as template:
-        _commands(**arguments)
+def test_renders_explicit_firewall_config(
+    monkeypatch: pytest.MonkeyPatch,
+    libvirt_config: dict[str, Any],
+    table_name: str,
+    input_chain_name: str,
+    bridges: list[str],
+) -> None:
+    """Use explicit arguments and ignore unrelated or obsolete host data."""
+    original = FakeConnector.put_file
+    rendered: dict[str, str] = {}
 
-    for call in template.call_args_list:
-        assert call.kwargs["table_name"] == "filter"
-        assert call.kwargs["bridge_interfaces"] == []
-        assert call.kwargs["libvirt_guests_defaults"] == {}
+    def upload(
+        self: FakeConnector, filename: Any, remote_filename: str, **kwargs: Any
+    ) -> bool:
+        rendered[remote_filename] = filename.getvalue()
+        return original(self, filename, remote_filename, **kwargs)
 
-
-def test_uses_firewall_and_bridge_arguments() -> None:
-    """Pass explicit firewall and bridge settings to all libvirt templates."""
-    with patch.object(files, "template", wraps=files.template) as template:
-        _commands(
-            nftables={"table_name": "firewall"},
-            libvirt_daemon={"bridge_interfaces": ["virbr0", "virbr1"]},
-        )
-
-    for call in template.call_args_list:
-        assert call.kwargs["table_name"] == "firewall"
-        assert call.kwargs["bridge_interfaces"] == ["virbr0", "virbr1"]
+    monkeypatch.setattr(FakeConnector, "put_file", upload)
+    _commands(
+        libvirt_config=libvirt_config,
+        table_name=table_name,
+        input_chain_name=input_chain_name,
+        data={
+            "nftables": {"table_name": "unused", "openports": ["invalid"]},
+            "libvirt_daemon": {"bridge_interfaces": ["obsolete0"]},
+            "libvirt": {
+                "daemon": {"bridge_interfaces": ["unused0"]},
+                "libvirt-guests": {"defaults": {"ON_BOOT": "unused"}},
+            },
+        },
+    )
+    rules = rendered["/etc/nftables/include.d/20-libvirt.nft"]
+    assert f"table inet {table_name} {{" in rules
+    assert f"chain {input_chain_name} {{" in rules
+    assert ("elements" in rules) == bool(bridges)
+    for bridge in bridges:
+        assert f'"{bridge}"' in rules
+    assert "obsolete0" not in rules
+    assert "unused0" not in rules
+    assert (
+        f"TABLE={quote(table_name)}\n"
+        in rendered["/etc/libvirt/hooks/network.d/integration-with-nft"]
+    )
+    assert "ON_BOOT" not in rendered["/etc/default/libvirt-guests.local"]
 
 
 def test_creates_local_sbin() -> None:

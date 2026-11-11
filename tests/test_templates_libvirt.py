@@ -65,6 +65,7 @@ def test_firewall_delegates_forwarding() -> None:
         "libvirt/integrate-with-libvirt.nft.j2"
     ).render(
         table_name="firewall",
+        input_chain_name="incoming",
         bridge_interfaces=["virbr0", "virbr1"],
     )
     assert "table inet firewall {" in rendered
@@ -72,6 +73,8 @@ def test_firewall_delegates_forwarding() -> None:
     assert "iifname @libvirt_ifaces accept" in rendered
     assert "oifname @libvirt_ifaces accept" in rendered
     assert "chain forward_pre" in rendered
+    assert "chain incoming {" in rendered
+    assert "chain input_new {" not in rendered
 
 
 def test_firewall_starts_with_empty_set() -> None:
@@ -80,6 +83,7 @@ def test_firewall_starts_with_empty_set() -> None:
         "libvirt/integrate-with-libvirt.nft.j2"
     ).render(
         table_name="filter",
+        input_chain_name="input_new",
         bridge_interfaces=[],
     )
     assert "set libvirt_ifaces" in rendered
@@ -136,11 +140,32 @@ def test_network_hook_tolerates_nft_failure(tmp_path: Path, operation: str) -> N
     assert "libvirt_ifaces" in calls
 
 
+@pytest.mark.parametrize(
+    "table_name",
+    ["filter", "two words", "single' and double\" quotes", "$(exit 1)`exit 1`$HOME"],
+)
+def test_network_hook_quotes_table_name(tmp_path: Path, table_name: str) -> None:
+    """Pass the table name to nft literally, without shell expansion."""
+    result, calls = _run_hook(
+        tmp_path, "started", '<bridge name="virbr0"/>', table_name=table_name
+    )
+    assert result.returncode == 0
+    assert calls.splitlines() == [
+        "add",
+        "element",
+        "inet",
+        table_name,
+        "libvirt_ifaces",
+        '{ "virbr0" }',
+    ]
+
+
 def _run_hook(
     tmp_path: Path,
     operation: str,
     xml: str,
     nft_exit: int = 0,
+    table_name: str = "firewall",
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """Execute the rendered hook with fake nft and logger commands."""
     calls = tmp_path / "calls"
@@ -157,7 +182,7 @@ def _run_hook(
     hook = tmp_path / "hook"
     hook.write_text(
         template_env.get_template("libvirt/integration-with-nft.sh.j2").render(
-            shell_table_name="firewall"
+            table_name=table_name, shell_quote=quote
         ),
         encoding="utf-8",
     )

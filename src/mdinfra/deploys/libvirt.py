@@ -15,9 +15,9 @@ from pyinfra.api.deploy import deploy
 from pyinfra.operations import apt, files, systemd
 from pyinfra.operations.util import any_changed
 
-from ..nftables import INCLUDE_DIR, NftablesConfig
 from ..util import get_template_loader, get_template_path
 
+_INCLUDE_DIR = "/etc/nftables/include.d"
 _HOOK_DIR = "/etc/libvirt/hooks"
 _DROP_IN_DIR = "/etc/systemd/system/nftables.service.d"
 _DROP_IN = f"{_DROP_IN_DIR}/run-before-libvirtd.conf"
@@ -25,10 +25,10 @@ _RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
 
 
 @deploy()
-def ensure(
-    nftables: dict[str, Any] | None = None,
-    libvirt_daemon: dict[str, Any] | None = None,
-    libvirt: dict[str, Any] | None = None,
+def ensure_daemon(
+    libvirt: dict[str, Any],
+    table_name: str = "filter",
+    input_chain_name: str = "input_new",
 ) -> None:
     """Install the libvirt daemon with the nftables firewall backend.
 
@@ -40,26 +40,23 @@ def ensure(
     Link ``/etc/libvirt/hooks/network`` to ``libvirt-hook.sh``. Replace an
     existing link if needed. Fail without replacing an existing non-link.
 
-    The ``libvirt_daemon`` argument supplies the initial bridge interfaces.
+    The ``libvirt.daemon.bridge_interfaces`` configuration supplies the initial
+    bridge interfaces in the firewall set. It defaults to an empty list.
     Hooks add and remove interfaces when libvirt starts and stops networks.
-    The table name comes from ``nftables.table_name``.
+    Pass the firewall table and input chain names explicitly when they differ
+    from the defaults. The deployment does not read host data.
 
     Render ``libvirt.libvirt-guests.defaults`` as shell variable assignments in
     ``/etc/default/libvirt-guests.local``. Source it at the top of
     ``/etc/default/libvirt-guests``, preserving the rest of that file.
     Values are literal text. Later assignments in the main file take precedence.
-    Host data are not read.
 
     Args:
-        nftables: The firewall settings passed to the nftables deployment.
-            Omitted or empty settings use the built-in defaults.
-        libvirt_daemon: Daemon settings. The ``bridge_interfaces`` key holds
-            the initial bridge interfaces and defaults to an empty list.
-        libvirt: Libvirt settings. The ``libvirt-guests.defaults`` mapping
-            holds shell variable names and values. It defaults to empty.
+        libvirt: Configuration with ``daemon`` and ``libvirt-guests`` sections.
+        table_name: Existing inet firewall table for the bridge set and rules.
+        input_chain_name: Existing chain that handles new incoming traffic.
     """
-    config = NftablesConfig.from_host_data(nftables or {})
-    libvirt_data = libvirt_daemon or {}
+    daemon = libvirt.get("daemon", {})
 
     apt.packages(
         name="Install libvirt daemon and network drivers",
@@ -86,7 +83,7 @@ def ensure(
     for path, group, mode in (
         (_HOOK_DIR, "root", "0755"),
         (f"{_HOOK_DIR}/network.d", "root", "0755"),
-        (INCLUDE_DIR, "adm", "0770"),
+        (_INCLUDE_DIR, "adm", "0770"),
         (_DROP_IN_DIR, "root", "0755"),
         ("/usr/local/sbin", "root", "0755"),
     ):
@@ -102,12 +99,12 @@ def ensure(
     context = {
         "hook_dir": quote(_HOOK_DIR),
         "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
-        "table_name": config.table_name,
-        "shell_table_name": quote(config.table_name),
-        "bridge_interfaces": libvirt_data.get("bridge_interfaces", []),
-        "libvirt_guests_defaults": (libvirt or {})
-        .get("libvirt-guests", {})
-        .get("defaults", {}),
+        "table_name": table_name,
+        "input_chain_name": input_chain_name,
+        "bridge_interfaces": daemon.get("bridge_interfaces", []),
+        "libvirt_guests_defaults": libvirt.get("libvirt-guests", {}).get(
+            "defaults", {}
+        ),
         "shell_quote": quote,
     }
     loader = get_template_loader()
@@ -122,7 +119,7 @@ def ensure(
         ),
         (
             "integrate-with-libvirt.nft.j2",
-            f"{INCLUDE_DIR}/20-libvirt.nft",
+            f"{_INCLUDE_DIR}/20-libvirt.nft",
             "adm",
             "0660",
         ),

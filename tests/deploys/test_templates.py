@@ -13,20 +13,21 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.constants import CACHE_PATH
-from mdinfra.deploys import libvirt_daemon, mosh, motd, nftables
+from mdinfra.deploys import libvirt, mosh, motd, nftables
 
 
 @pytest.mark.parametrize(
-    ("deployment", "template_name", "destination"),
+    ("deployment", "deploy_kwargs", "template_name", "destination"),
     [
-        (mosh.ensure, "mosh/rule.j2", "/etc/nftables/include.d/21-mosh.nft"),
-        (nftables.ensure, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
+        (mosh.ensure, {}, "mosh/rule.j2", "/etc/nftables/include.d/21-mosh.nft"),
+        (nftables.ensure, {}, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
         (
-            libvirt_daemon.ensure,
+            libvirt.ensure_daemon,
+            {"libvirt": {}},
             "libvirt/libvirt-hook.sh.j2",
             "/etc/libvirt/hooks/libvirt-hook.sh",
         ),
-        (motd.ensure, "motd.j2", str(CACHE_PATH / "motd")),
+        (motd.ensure, {}, "motd.j2", str(CACHE_PATH / "motd")),
     ],
 )
 def test_local_templates_use_pyinfra_context_and_loader(
@@ -34,7 +35,8 @@ def test_local_templates_use_pyinfra_context_and_loader(
     host: Host,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    deployment: Callable[[], None],
+    deployment: Callable[..., None],
+    deploy_kwargs: dict[str, Any],
     template_name: str,
     destination: str,
 ) -> None:
@@ -73,7 +75,7 @@ def test_local_templates_use_pyinfra_context_and_loader(
         return original(self, filename_or_io, remote_filename, **kwargs)
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
-    add_deploy(state, deployment)
+    add_deploy(state, deployment, **deploy_kwargs)
     run_ops(state)
 
     assert state.results[host].error_ops == 0
