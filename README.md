@@ -246,7 +246,7 @@ libvirt_daemon.ensure()
 
 The deployment renders seven templates from `src/mdinfra/templates/libvirt`:
 
-- `libvirt-hook.sh.j2` installs `/etc/libvirt/hooks/network`.
+- `libvirt-hook.sh.j2` installs `/etc/libvirt/hooks/libvirt-hook.sh`.
 - `integration-with-nft.sh.j2` installs
   `/etc/libvirt/hooks/network.d/integration-with-nft`.
 - `integrate-with-libvirt.nft.j2` installs
@@ -257,6 +257,12 @@ The deployment renders seven templates from `src/mdinfra/templates/libvirt`:
 - `libvirt-nftables-restore.service.j2` installs
   `/etc/systemd/system/libvirt-nftables-restore.service`.
 - `libvirt-guests.local.j2` installs `/etc/default/libvirt-guests.local`.
+
+The deployment links `/etc/libvirt/hooks/network` to `libvirt-hook.sh` in the
+same directory. It replaces an existing link if the target differs. If the path
+exists but is not a link, deployment preparation fails and leaves it unchanged.
+Move an existing hook file aside before deployment, then merge any custom logic
+into a helper in `/etc/libvirt/hooks/network.d`.
 
 The deployment adds a managed block at the top of `/etc/default/libvirt-guests`
 to source `/etc/default/libvirt-guests.local`. It preserves the rest of the main

@@ -33,6 +33,9 @@ def ensure() -> None:
     bridges after nftables starts or restarts, without replaying other hooks.
     Reload systemd when either unit file changes. Do not restart services.
 
+    Link ``/etc/libvirt/hooks/network`` to ``libvirt-hook.sh``. Replace an
+    existing link if needed. Fail without replacing an existing non-link.
+
     The ``libvirt_daemon.bridge_interfaces`` host data supplies the initial
     bridge interfaces in the firewall set. It defaults to an empty list.
     Hooks add and remove interfaces when libvirt starts and stops networks.
@@ -97,7 +100,7 @@ def ensure() -> None:
     }
     systemd_units = []
     for template, path, group, mode in (
-        ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/network", "root", "0755"),
+        ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "root", "0755"),
         (
             "integration-with-nft.sh.j2",
             f"{_HOOK_DIR}/network.d/integration-with-nft",
@@ -139,6 +142,13 @@ def ensure() -> None:
         )
         if path in (_DROP_IN, _RESTORE_UNIT):
             systemd_units.append(installed)
+
+    files.link(
+        name="Install libvirt hook for networks",
+        path=f"{_HOOK_DIR}/network",
+        target="libvirt-hook.sh",
+        _sudo=True,
+    )
 
     files.block(
         name="Source local libvirt guest defaults before the main configuration",

@@ -15,6 +15,7 @@ import pytest
 from pyinfra.api.config import Config
 from pyinfra.api.connect import connect_all
 from pyinfra.api.deploy import add_deploy
+from pyinfra.api.exceptions import OperationError
 from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
@@ -27,12 +28,14 @@ from mdinfra.util import render_template
 HOST = "@fake/libvirt"
 DROP_IN = "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf"
 RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
+NETWORK_HOOK = "/etc/libvirt/hooks/network"
 
 
 def _commands(
     contents: dict[str, str] | None = None,
     backend: str | None = None,
     data: dict[str, Any] | None = None,
+    links: dict[str, str] | None = None,
 ) -> list[str]:
     """Run the deployment and return the commands sent to the fake host."""
     responses: dict[Any, Any] = {
@@ -47,12 +50,17 @@ def _commands(
         responses[re.compile(rf"^awk .* {re.escape(path)} \|\|")] = (
             block.group(1) if block else ""
         )
-        responses[re.compile(rf"stat .*{re.escape(path)}")] = (
+        responses[re.compile(rf"stat .*{re.escape(path)} ")] = (
             f"user=root group=root mode=-rw-r--r-- "
             f"atime=0 mtime=0 ctime=0 size={len(content)} '{path}'"
         )
         checksum = hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()
         responses[re.compile(rf"sha1sum .*{re.escape(path)}")] = f"{checksum}  {path}"
+    for path, target in (links or {}).items():
+        responses[re.compile(rf"stat .*{re.escape(path)} ")] = (
+            f"user=root group=root mode=lrwxrwxrwx "
+            f"atime=0 mtime=0 ctime=0 size={len(target)} '{path}' -> '{target}'"
+        )
     if backend is not None:
         responses[re.compile(r"grep .*blank")] = backend
     inventory = Inventory(  # type: ignore[no-untyped-call]
@@ -143,7 +151,7 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
 @pytest.mark.parametrize(
     ("path", "mode"),
     [
-        ("/etc/libvirt/hooks/network", "755"),
+        ("/etc/libvirt/hooks/libvirt-hook.sh", "755"),
         ("/etc/libvirt/hooks/network.d/integration-with-nft", "755"),
         ("/etc/nftables/include.d/20-libvirt.nft", "440"),
         (DROP_IN, "644"),
@@ -154,7 +162,37 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
 )
 def test_installs_templates(path: str, mode: str) -> None:
     """Install executable hooks and read-only configuration files."""
-    assert any(f"chmod {mode} {path}" in command for command in _commands())
+    assert f"chmod {mode} {path}" in _commands()
+
+
+@pytest.mark.parametrize("target", [None, "old-hook.sh", "libvirt-hook.sh"])
+def test_installs_network_hook_link(tmp_path: Path, target: str | None) -> None:
+    """Create or replace the link, and leave the correct link unchanged."""
+    path = tmp_path / "network"
+    if target is not None:
+        path.symlink_to(target)
+    commands = _commands(links={NETWORK_HOOK: target} if target else {})
+    edits = [
+        command
+        for command in commands
+        if NETWORK_HOOK in command.split() and command.startswith(("ln ", "rm "))
+    ]
+    assert bool(edits) == (target != "libvirt-hook.sh")
+    for command in edits:
+        subprocess.run(  # nosec B603, B607
+            ["sh", "-c", command.replace(NETWORK_HOOK, quote(str(path)))],
+            check=True,
+        )
+    assert path.is_symlink()
+    assert path.readlink() == Path("libvirt-hook.sh")
+
+
+def test_rejects_existing_network_hook_file() -> None:
+    """Fail before execution rather than replace an existing regular hook file."""
+    with pytest.raises(
+        OperationError, match=rf"^{re.escape(NETWORK_HOOK)} exists and is not a link$"
+    ):
+        _commands({NETWORK_HOOK: "#!/bin/sh\n# Existing custom hook\n"})
 
 
 @pytest.mark.parametrize("original", ["", "# Keep this comment\nON_BOOT=start\n"])
