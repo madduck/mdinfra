@@ -154,9 +154,7 @@ The ruleset is structured as follows: filter table with `input`, `output`, and
 `forward` hooks, each dispatching on the connection-tracking state into `_pre`,
 `_new`, and `_related` chains, and falling through to a drop or reject policy.
 
-Two host-data keys drive the deployment.
-
-The `nftables` mapping holds the firewall settings:
+The `nftables` host-data mapping holds the firewall settings:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -168,7 +166,6 @@ The `nftables` mapping holds the firewall settings:
 | `accept_output` | `true` | Accept outgoing traffic by default. |
 | `reject_instead_of_drop` | `false` | Reject instead of drop. |
 | `openports` | `[]` | Ports to open (see below). |
-| `mosh` | `false` | Install the built-in mosh rule. |
 | `chain_priority` | `"filter - 1"` | Filter-chain hook priority. |
 | `enforce_entire_ruleset` | `false` | Flush all tables on reload. |
 | `enforce_include_dir` | `false` | Remove unmanaged includes (see below). |
@@ -210,9 +207,28 @@ hosts = [
 ]
 ```
 
-Set `mosh` to `true` to install a built-in rule that opens the mosh UDP ports
-(60000–61000) to the source addresses that the SSH rule records. mosh needs
-`accept_incoming_ssh`, so the deployment rejects `mosh` without it.
+### mosh
+
+The `mdinfra.deploys.mosh` module installs the `mosh` package and its firewall
+rule. Run its `ensure` deployment after `nftables.ensure()`:
+
+```python
+from mdinfra.deploys import mosh, nftables
+
+nftables.ensure()
+mosh.ensure()
+```
+
+The rule opens UDP ports 60000–61000 only to source addresses that the SSH
+rule records. It needs `nftables.accept_incoming_ssh`, so the deployment rejects
+configurations that disable the SSH rule. It uses `nftables.table_name` and
+restarts nftables when the rule changes, unless `nftables.autoreload` is `false`.
+Keep `nftables.enforce_include_dir` set to `false` so that subsequent nftables
+deployments preserve `/etc/nftables/include.d/21-mosh.nft`.
+
+Remove the old `nftables.mosh` host-data option and call `mosh.ensure()` instead.
+Move local template overrides from `templates/nftables/mosh.j2` to
+`templates/mosh/rule.j2`. The template still receives the firewall `config`.
 
 ### libvirt daemon
 

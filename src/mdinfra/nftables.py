@@ -190,8 +190,6 @@ class NftablesConfig:
         blocklisted_entries: Reserved for the blocklist, which is not yet
             implemented. Always empty for now.
         openports: Ports to open, in the ``openports`` grammar.
-        mosh: Install the built-in mosh rule. Requires ``accept_incoming_ssh``,
-            because it opens mosh for the sources the SSH rule records.
         chain_priority: The priority the filter chains hook at.
         enforce_entire_ruleset: Flush the whole ruleset on reload instead of
             only the managed table.
@@ -211,7 +209,6 @@ class NftablesConfig:
     reject_instead_of_drop: bool = False
     blocklisted_entries: tuple[str, ...] = field(default_factory=tuple)
     openports: tuple[str, ...] = field(default_factory=tuple)
-    mosh: bool = False
     chain_priority: str = DEFAULT_CHAIN_PRIORITY
     enforce_entire_ruleset: bool = False
     enforce_include_dir: bool = False
@@ -230,8 +227,7 @@ class NftablesConfig:
             The configuration for the host.
 
         Raises:
-            ValueError: If a value has the wrong type, an unknown key is
-                present, or mosh is enabled without SSH.
+            ValueError: If a value has the wrong type or an unknown key is present.
         """
         known = {
             "unwalled_ifaces",
@@ -243,7 +239,6 @@ class NftablesConfig:
             "reject_instead_of_drop",
             "blocklisted_entries",
             "openports",
-            "mosh",
             "chain_priority",
             "enforce_entire_ruleset",
             "enforce_include_dir",
@@ -258,13 +253,6 @@ class NftablesConfig:
 
         ifaces = data.get("unwalled_ifaces", DEFAULT_UNWALLED_IFACES)
         accept_incoming_ssh = _as_bool(data, "accept_incoming_ssh", True)
-        mosh = _as_bool(data, "mosh", False)
-        if mosh and not accept_incoming_ssh:
-            raise ValueError(
-                "nftables.mosh requires nftables.accept_incoming_ssh, "
-                "because the mosh rule opens mosh for the sources the SSH "
-                "rule records"
-            )
 
         return cls(
             unwalled_ifaces=tuple(ifaces),
@@ -276,7 +264,6 @@ class NftablesConfig:
             reject_instead_of_drop=_as_bool(data, "reject_instead_of_drop", False),
             blocklisted_entries=tuple(data.get("blocklisted_entries", ())),
             openports=tuple(data.get("openports", ())),
-            mosh=mosh,
             chain_priority=data.get("chain_priority", DEFAULT_CHAIN_PRIORITY),
             enforce_entire_ruleset=_as_bool(data, "enforce_entire_ruleset", False),
             enforce_include_dir=_as_bool(data, "enforce_include_dir", False),
@@ -368,10 +355,6 @@ def managed_files(
     if config.accept_incoming_ssh:
         files.append(
             ManagedFile(f"{INCLUDE_DIR}/20-ssh.nft", "nftables/ssh.j2", context)
-        )
-    if config.mosh:
-        files.append(
-            ManagedFile(f"{INCLUDE_DIR}/21-mosh.nft", "nftables/mosh.j2", context)
         )
 
     for rule in rules:

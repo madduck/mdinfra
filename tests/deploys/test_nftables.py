@@ -149,17 +149,8 @@ def test_ensure_installs_proto41_when_configured() -> None:
     assert _ran(state, "chmod 440 /etc/nftables/include.d/10-proto41.nft")
 
 
-def test_ensure_installs_mosh_when_configured() -> None:
-    """The mosh rule is installed when host data enables it."""
-    state = _state({"mosh": True})
-    add_deploy(state, nftables.ensure)
-    run_ops(state)
-
-    assert _ran(state, "chmod 440 /etc/nftables/include.d/21-mosh.nft")
-
-
-def test_ensure_skips_mosh_by_default() -> None:
-    """The mosh rule is absent unless host data enables it."""
+def test_ensure_does_not_manage_mosh() -> None:
+    """The separate mosh deployment owns its rule."""
     state = _state()
     add_deploy(state, nftables.ensure)
     run_ops(state)
@@ -176,7 +167,7 @@ def test_ensure_skips_proto41_by_default() -> None:
     assert not _ran(state, "10-proto41.nft")
 
 
-@pytest.mark.parametrize("filename", ["99-stale.nft", "20-libvirt.nft"])
+@pytest.mark.parametrize("filename", ["99-stale.nft", "20-libvirt.nft", "21-mosh.nft"])
 def test_ensure_removes_stale_include_files(filename: str) -> None:
     """Enforcement removes every include that the deployment does not manage."""
     state = _state({"enforce_include_dir": True}, found=f"{INCLUDE_DIR}/{filename}")
@@ -200,7 +191,9 @@ def test_ensure_keeps_managed_include_files() -> None:
 
 
 @pytest.mark.parametrize("data", [{}, {"enforce_include_dir": False}])
-@pytest.mark.parametrize("filename", ["99-external.nft", "20-libvirt.nft"])
+@pytest.mark.parametrize(
+    "filename", ["99-external.nft", "20-libvirt.nft", "21-mosh.nft"]
+)
 def test_ensure_keeps_unmanaged_includes(data: dict[str, Any], filename: str) -> None:
     """Without enforcement, the deployment preserves other include files."""
     state = _state(data, found=f"{INCLUDE_DIR}/{filename}")
