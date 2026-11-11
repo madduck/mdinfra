@@ -26,7 +26,6 @@ RULE = "/etc/nftables/include.d/21-mosh.nft"
 
 
 def _state(
-    nftables_data: dict[str, Any] | None = None,
     content: str | None = None,
 ) -> State:
     """Return a connected fake host with optional existing rule content."""
@@ -53,7 +52,7 @@ def _state(
                         "fake_responses": responses,
                         "fake_delay": 0,
                         "fake_delay_jitter": 0,
-                        "nftables": nftables_data or {},
+                        "nftables": {"unexpected_host_data": True},
                     },
                 )
             ],
@@ -73,10 +72,11 @@ def _commands(state: State) -> list[str]:
     return cast(FakeConnector, host.connector).executed_commands
 
 
-def test_installs_package_and_rule() -> None:
+@pytest.mark.parametrize("arguments", [{}, {"nftables": None}, {"nftables": {}}])
+def test_installs_package_and_rule(arguments: dict[str, Any]) -> None:
     """Install mosh and its read-only firewall include, then restart nftables."""
     state = _state()
-    add_deploy(state, mosh.ensure)
+    add_deploy(state, mosh.ensure, **arguments)
     commands = _commands(state)
 
     assert any("apt-get" in cmd and " install mosh" in cmd for cmd in commands)
@@ -91,9 +91,9 @@ def test_installs_package_and_rule() -> None:
 
 def test_uses_configured_table_and_template_operation() -> None:
     """Render the rule through pyinfra with the shared firewall configuration."""
-    state = _state({"table_name": "firewall"})
+    state = _state()
     with patch.object(files, "template", wraps=files.template) as template:
-        add_deploy(state, mosh.ensure)
+        add_deploy(state, mosh.ensure, nftables={"table_name": "firewall"})
         _commands(state)
 
     template.assert_called_once()
@@ -112,8 +112,8 @@ def test_restarts_only_for_changed_rule_when_autoreload_enabled(
         if changed
         else template_env.get_template("mosh/rule.j2").render(config=NftablesConfig())
     )
-    state = _state({"autoreload": autoreload}, content=content)
-    add_deploy(state, mosh.ensure)
+    state = _state(content=content)
+    add_deploy(state, mosh.ensure, nftables={"autoreload": autoreload})
     commands = _commands(state)
 
     assert any("systemctl restart nftables.service" in cmd for cmd in commands) == (
@@ -123,8 +123,8 @@ def test_restarts_only_for_changed_rule_when_autoreload_enabled(
 
 def test_rejects_disabled_ssh_rule() -> None:
     """Reject a firewall configuration that does not define the SSH sets."""
-    state = _state({"accept_incoming_ssh": False})
+    state = _state()
     with pytest.raises(ValueError, match="mosh requires nftables.accept_incoming_ssh"):
-        add_deploy(state, mosh.ensure)
+        add_deploy(state, mosh.ensure, nftables={"accept_incoming_ssh": False})
 
     assert not any("apt-get" in cmd for cmd in _commands(state))

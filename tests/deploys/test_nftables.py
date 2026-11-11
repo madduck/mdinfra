@@ -26,16 +26,12 @@ INCLUDE_DIR = "/etc/nftables/include.d"
 
 
 def _state(
-    nftables_data: dict[str, Any] | None = None,
     found: str = "",
     contents: dict[str, str] | None = None,
 ) -> State:
     """Return a connected state for a fake host.
 
     Args:
-        nftables_data: The ``nftables`` host data to pass to the deployment.
-            The deployment always opens port 22 for SSH unless the data sets
-            ``openports`` itself.
         found: The output of the ``find`` command.
         contents: File contents to report for the given paths, so that the
             deployment sees them as already up to date.
@@ -79,10 +75,7 @@ def _state(
                         "fake_responses": responses,
                         "fake_delay": 0,
                         "fake_delay_jitter": 0,
-                        "nftables": {
-                            "openports": ["22/tcp SSH"],
-                            **(nftables_data or {}),
-                        },
+                        "nftables": {"unexpected_host_data": True},
                     },
                 )
             ],
@@ -107,7 +100,7 @@ def _ran(state: State, needle: str) -> bool:
 
 def _contents() -> dict[str, str]:
     """Return the expected files for the default test configuration."""
-    config = NftablesConfig.from_host_data({"openports": ["22/tcp SSH"]})
+    config = NftablesConfig()
     return {
         managed.path: template_env.get_template(managed.template).render(
             **managed.context
@@ -116,11 +109,12 @@ def _contents() -> dict[str, str]:
     }
 
 
-def test_ensure_uses_files_template() -> None:
+@pytest.mark.parametrize("arguments", [{}, {"nftables": None}, {"nftables": {}}])
+def test_ensure_uses_files_template(arguments: dict[str, Any]) -> None:
     """The deployment delegates rendering to the pyinfra template operation."""
     state = _state()
     with patch.object(files, "template", wraps=files.template) as template:
-        add_deploy(state, nftables.ensure)
+        add_deploy(state, nftables.ensure, **arguments)
         run_ops(state)
 
     assert template.call_count == len(_contents())
@@ -130,7 +124,7 @@ def test_ensure_uses_files_template() -> None:
 def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
     """The deployment installs the scaffold and starts the unit."""
     state = _state()
-    add_deploy(state, nftables.ensure)
+    add_deploy(state, nftables.ensure, nftables={"openports": ["22/tcp SSH"]})
     run_ops(state)
 
     assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")
@@ -143,9 +137,9 @@ def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
 
 
 def test_ensure_installs_proto41_when_configured() -> None:
-    """The proto41 rule is installed when host data enables it."""
-    state = _state({"accept_incoming_proto41": True})
-    add_deploy(state, nftables.ensure)
+    """The proto41 rule is installed when the argument enables it."""
+    state = _state()
+    add_deploy(state, nftables.ensure, nftables={"accept_incoming_proto41": True})
     run_ops(state)
 
     assert _ran(state, "chmod 660 /etc/nftables/include.d/10-proto41.nft")
@@ -161,7 +155,7 @@ def test_ensure_does_not_manage_mosh() -> None:
 
 
 def test_ensure_skips_proto41_by_default() -> None:
-    """The proto41 rule is absent unless host data enables it."""
+    """The proto41 rule is absent unless the argument enables it."""
     state = _state()
     add_deploy(state, nftables.ensure)
     run_ops(state)
@@ -172,8 +166,8 @@ def test_ensure_skips_proto41_by_default() -> None:
 @pytest.mark.parametrize("filename", ["99-stale.nft", "20-libvirt.nft", "21-mosh.nft"])
 def test_ensure_removes_stale_include_files(filename: str) -> None:
     """Enforcement removes every include that the deployment does not manage."""
-    state = _state({"enforce_include_dir": True}, found=f"{INCLUDE_DIR}/{filename}")
-    add_deploy(state, nftables.ensure)
+    state = _state(found=f"{INCLUDE_DIR}/{filename}")
+    add_deploy(state, nftables.ensure, nftables={"enforce_include_dir": True})
     run_ops(state)
 
     removals = [cmd for cmd in _commands(state) if filename in cmd]
@@ -183,8 +177,8 @@ def test_ensure_removes_stale_include_files(filename: str) -> None:
 
 def test_ensure_keeps_managed_include_files() -> None:
     """Enforcement preserves files that the deployment manages."""
-    state = _state({"enforce_include_dir": True}, found=f"{INCLUDE_DIR}/20-ssh.nft")
-    add_deploy(state, nftables.ensure)
+    state = _state(found=f"{INCLUDE_DIR}/20-ssh.nft")
+    add_deploy(state, nftables.ensure, nftables={"enforce_include_dir": True})
     run_ops(state)
 
     assert not any(
@@ -198,8 +192,8 @@ def test_ensure_keeps_managed_include_files() -> None:
 )
 def test_ensure_keeps_unmanaged_includes(data: dict[str, Any], filename: str) -> None:
     """Without enforcement, the deployment preserves other include files."""
-    state = _state(data, found=f"{INCLUDE_DIR}/{filename}")
-    add_deploy(state, nftables.ensure)
+    state = _state(found=f"{INCLUDE_DIR}/{filename}")
+    add_deploy(state, nftables.ensure, nftables=data)
     run_ops(state)
 
     assert not any(cmd.startswith("rm") and filename in cmd for cmd in _commands(state))
@@ -208,8 +202,8 @@ def test_ensure_keeps_unmanaged_includes(data: dict[str, Any], filename: str) ->
 
 def test_ensure_enforces_an_empty_include_directory() -> None:
     """Enforcement accepts an include directory without existing files."""
-    state = _state({"enforce_include_dir": True})
-    add_deploy(state, nftables.ensure)
+    state = _state()
+    add_deploy(state, nftables.ensure, nftables={"enforce_include_dir": True})
     run_ops(state)
 
     assert not any(cmd.startswith("rm") for cmd in _commands(state))
@@ -251,8 +245,8 @@ def test_ensure_reloads_systemd_for_a_changed_unit() -> None:
 
 def test_ensure_does_not_restart_when_autoreload_is_disabled() -> None:
     """Disabling autoreload still installs files and reloads changed units."""
-    state = _state({"autoreload": False})
-    add_deploy(state, nftables.ensure)
+    state = _state()
+    add_deploy(state, nftables.ensure, nftables={"autoreload": False})
     run_ops(state)
 
     assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")

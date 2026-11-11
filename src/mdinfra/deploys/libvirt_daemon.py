@@ -9,9 +9,9 @@ Services are not restarted, so the deployment does not interrupt running guests.
 from __future__ import annotations
 
 from shlex import quote
+from typing import Any
 
 from pyinfra.api.deploy import deploy
-from pyinfra.context import host
 from pyinfra.operations import apt, files, systemd
 from pyinfra.operations.util import any_changed
 
@@ -25,7 +25,11 @@ _RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
 
 
 @deploy()
-def ensure() -> None:
+def ensure(
+    nftables: dict[str, Any] | None = None,
+    libvirt_daemon: dict[str, Any] | None = None,
+    libvirt: dict[str, Any] | None = None,
+) -> None:
     """Install the libvirt daemon with the nftables firewall backend.
 
     Install the network and nwfilter drivers, configure both backends, and
@@ -36,8 +40,7 @@ def ensure() -> None:
     Link ``/etc/libvirt/hooks/network`` to ``libvirt-hook.sh``. Replace an
     existing link if needed. Fail without replacing an existing non-link.
 
-    The ``libvirt_daemon.bridge_interfaces`` host data supplies the initial
-    bridge interfaces in the firewall set. It defaults to an empty list.
+    The ``libvirt_daemon`` argument supplies the initial bridge interfaces.
     Hooks add and remove interfaces when libvirt starts and stops networks.
     The table name comes from ``nftables.table_name``.
 
@@ -45,9 +48,18 @@ def ensure() -> None:
     ``/etc/default/libvirt-guests.local``. Source it at the top of
     ``/etc/default/libvirt-guests``, preserving the rest of that file.
     Values are literal text. Later assignments in the main file take precedence.
+    Host data are not read.
+
+    Args:
+        nftables: The firewall settings passed to the nftables deployment.
+            Omitted or empty settings use the built-in defaults.
+        libvirt_daemon: Daemon settings. The ``bridge_interfaces`` key holds
+            the initial bridge interfaces and defaults to an empty list.
+        libvirt: Libvirt settings. The ``libvirt-guests.defaults`` mapping
+            holds shell variable names and values. It defaults to empty.
     """
-    config = NftablesConfig.from_host_data(host.data.get("nftables", {}) or {})
-    libvirt_data = host.data.get("libvirt_daemon", {}) or {}
+    config = NftablesConfig.from_host_data(nftables or {})
+    libvirt_data = libvirt_daemon or {}
 
     apt.packages(
         name="Install libvirt daemon and network drivers",
@@ -93,7 +105,7 @@ def ensure() -> None:
         "table_name": config.table_name,
         "shell_table_name": quote(config.table_name),
         "bridge_interfaces": libvirt_data.get("bridge_interfaces", []),
-        "libvirt_guests_defaults": host.data.get("libvirt", {})
+        "libvirt_guests_defaults": (libvirt or {})
         .get("libvirt-guests", {})
         .get("defaults", {}),
         "shell_quote": quote,

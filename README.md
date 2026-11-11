@@ -113,7 +113,9 @@ manager.
 ## Deployments
 
 The `mdinfra.deploys` modules group operations into deployments. A deployment
-prepares a host for a specific purpose. Call it from a deploy file:
+prepares a host for a specific purpose. Deployments take configuration as
+function arguments. They do not read `host.data`. Omitted, `None`, or empty
+dicts use the built-in defaults. Call a deployment from a deploy file:
 
 ```python
 from mdinfra.deploys import sshuser
@@ -150,14 +152,25 @@ A change to the service unit also triggers a systemd daemon reload.
 ```python
 from mdinfra.deploys import nftables
 
-nftables.ensure()
+nftables.ensure(nftables={"openports": ["22/tcp SSH", "443/tcp HTTPS"]})
+```
+
+If existing deploy files rely on host data, update each call to pass the relevant
+dict. Calls without arguments use defaults even when host data contain
+configuration. Pass the mapping from your deploy file. You choose its path:
+
+```python
+from pyinfra import host
+from mdinfra.deploys import nftables
+
+nftables.ensure(nftables=host.data.nftables)
 ```
 
 The ruleset is structured as follows: filter table with `input`, `output`, and
 `forward` hooks, each dispatching on the connection-tracking state into `_pre`,
 `_new`, and `_related` chains, and falling through to a drop or reject policy.
 
-The `nftables` host-data mapping holds the firewall settings:
+The `nftables` argument holds the firewall settings:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -184,7 +197,7 @@ instead of only the managed table.
 By default, the deployment preserves files in `/etc/nftables/include.d` that
 it does not install. Set `enforce_include_dir` to `true` to remove unmanaged
 `*.nft` files from that directory. This also removes rules installed by other
-deployments. Without enforcement, rules remain after their host-data entries
+deployments. Without enforcement, rules remain after their configuration entries
 are removed or disabled. Remove those include files manually if needed.
 
 The `nftables.openports` list holds the ports to open. Each entry is
@@ -192,22 +205,17 @@ The `nftables.openports` list holds the ports to open. Each entry is
 family (`4` or `6`), both (`tcp4`), or empty for both protocols:
 
 ```python
-hosts = [
-    (
-        "web1.example.com",
-        {
-            "nftables": {
-                "reject_instead_of_drop": True,
-                "openports": [
-                    "22/tcp SSH",
-                    "80/tcp HTTP",
-                    "443/tcp HTTPS",
-                    "51820/udp WireGuard",
-                ],
-            },
-        },
-    ),
-]
+nftables.ensure(
+    nftables={
+        "reject_instead_of_drop": True,
+        "openports": [
+            "22/tcp SSH",
+            "80/tcp HTTP",
+            "443/tcp HTTPS",
+            "51820/udp WireGuard",
+        ],
+    },
+)
 ```
 
 ### mosh
@@ -218,10 +226,12 @@ rule. Run its `ensure` deployment after `nftables.ensure()`:
 ```python
 from mdinfra.deploys import mosh, nftables
 
-nftables.ensure()
-mosh.ensure()
+firewall = {"table_name": "filter", "accept_incoming_ssh": True}
+nftables.ensure(nftables=firewall)
+mosh.ensure(nftables=firewall)
 ```
 
+Pass the same `nftables` dict to both deployments.
 The rule opens UDP ports 60000–61000 only to source addresses that the SSH
 rule records. It needs `nftables.accept_incoming_ssh`, so the deployment rejects
 configurations that disable the SSH rule. It uses `nftables.table_name` and
@@ -229,8 +239,8 @@ restarts nftables when the rule changes, unless `nftables.autoreload` is `false`
 Keep `nftables.enforce_include_dir` set to `false` so that subsequent nftables
 deployments preserve `/etc/nftables/include.d/21-mosh.nft`.
 
-Remove the old `nftables.mosh` host-data option and call `mosh.ensure()` instead.
-Move local template overrides from `templates/nftables/mosh.j2` to
+Remove the old `nftables.mosh` option and call `mosh.ensure(nftables=firewall)`
+instead. Move local template overrides from `templates/nftables/mosh.j2` to
 `templates/mosh/rule.j2`. The template still receives the firewall `config`.
 
 ### libvirt daemon
@@ -244,8 +254,16 @@ It preserves other configuration in both files.
 ```python
 from mdinfra.deploys import libvirt_daemon
 
-libvirt_daemon.ensure()
+libvirt_daemon.ensure(
+    nftables={"table_name": "filter"},
+    libvirt_daemon={"bridge_interfaces": ["virbr0"]},
+    libvirt={"libvirt-guests": {"defaults": {"ON_BOOT": "ignore"}}},
+)
 ```
+
+The `nftables`, `libvirt_daemon`, and `libvirt` arguments retain the structure
+of the corresponding host-data mappings. Pass the same firewall settings to
+this deployment and `nftables.ensure`.
 
 The deployment renders seven templates from `src/mdinfra/templates/libvirt`:
 
@@ -275,22 +293,17 @@ Set `libvirt.libvirt-guests.defaults` to a mapping of shell variable names to
 values:
 
 ```python
-hosts = [
-    (
-        "hypervisor.example.org",
-        {
-            "libvirt": {
-                "libvirt-guests": {
-                    "defaults": {
-                        "ON_BOOT": "ignore",
-                        "ON_SHUTDOWN": "shutdown",
-                        "SHUTDOWN_TIMEOUT": 300,
-                    },
-                },
+libvirt_daemon.ensure(
+    libvirt={
+        "libvirt-guests": {
+            "defaults": {
+                "ON_BOOT": "ignore",
+                "ON_SHUTDOWN": "shutdown",
+                "SHUTDOWN_TIMEOUT": 300,
             },
         },
-    ),
-]
+    },
+)
 ```
 
 The template writes one assignment per entry. It converts values to strings and
@@ -326,12 +339,7 @@ The initial interface set is empty. Set `libvirt_daemon.bridge_interfaces` to
 include bridges immediately when the firewall rules load:
 
 ```python
-hosts = [
-    (
-        "hypervisor.example.org",
-        {"libvirt_daemon": {"bridge_interfaces": ["virbr0", "virbr1"]}},
-    ),
-]
+libvirt_daemon.ensure(libvirt_daemon={"bridge_interfaces": ["virbr0", "virbr1"]})
 ```
 
 Direct ruleset loads with `nft -f` do not trigger the restoration service.

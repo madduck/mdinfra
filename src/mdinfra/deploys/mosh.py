@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pyinfra.api.deploy import deploy
-from pyinfra.context import host
 from pyinfra.operations import apt, files, systemd
 
 from ..nftables import INCLUDE_DIR, NftablesConfig
@@ -11,7 +12,7 @@ from ..util import get_template_loader, get_template_path
 
 
 @deploy()
-def ensure() -> None:
+def ensure(nftables: dict[str, Any] | None = None) -> None:
     """Install mosh and allow its UDP ports for recorded SSH sources.
 
     Run ``mdinfra.deploys.nftables.ensure`` first to install the firewall
@@ -19,10 +20,15 @@ def ensure() -> None:
     restarts nftables when it changes, unless ``nftables.autoreload`` is false.
     Keep ``nftables.enforce_include_dir`` false to preserve the mosh include.
 
+    Args:
+        nftables: The firewall settings passed to the nftables deployment.
+            Omitted or empty settings use the built-in defaults.
+            Host data are not read.
+
     Raises:
         ValueError: If ``nftables.accept_incoming_ssh`` is false.
     """
-    config = NftablesConfig.from_host_data(host.data.get("nftables", {}) or {})
+    config = NftablesConfig.from_host_data(nftables or {})
     if not config.accept_incoming_ssh:
         raise ValueError(
             "mosh requires nftables.accept_incoming_ssh, "
