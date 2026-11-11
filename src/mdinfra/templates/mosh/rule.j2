@@ -1,23 +1,25 @@
 {#
-    The mosh deployment's rule for known SSH sources.
+    The mosh deployment's UDP accept rule.
 
-    mosh uses UDP ports 60000–61000. The rule only accepts packets from the
-    source addresses that the SSH rule records in
-    ``recent_ssh_connections4`` and ``recent_ssh_connections6``, so mosh works
-    for hosts that have logged in over SSH.
-
-    This file is installed as ``21-mosh.nft``, after ``20-ssh.nft``, so the
-    sets it references exist.
+    With SSH filtering enabled, declare the shared address sets and accept only
+    sources recorded by an SSH rule. Existing sets and their contents remain
+    unchanged. Without filtering, accept traffic from any source.
 
     Context:
-        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
+        require_ssh_connection: Whether to restrict traffic to known SSH sources.
+        table_name: The inet table to extend.
+        input_chain_name: The input chain to extend.
+        portrange: The inclusive lower and upper UDP port numbers.
 #}
-table inet {{ config.table_name }} {
-
-    chain input_new {
-        ip saddr @recent_ssh_connections4 udp dport 60000-61000 \
+table inet {{ table_name }} {
+    chain {{ input_chain_name }} {
+{% if require_ssh_connection %}
+        ip saddr @recent_ssh_connections4 udp dport {{ portrange[0] }}-{{ portrange[1] }} \
             counter accept comment "mosh from known SSH sources"
-        ip6 saddr @recent_ssh_connections6 udp dport 60000-61000 \
+        ip6 saddr @recent_ssh_connections6 udp dport {{ portrange[0] }}-{{ portrange[1] }} \
             counter accept comment "mosh from known SSH sources"
+{% else %}
+        udp dport {{ portrange[0] }}-{{ portrange[1] }} counter accept comment "mosh"
+{% endif %}
     }
 }

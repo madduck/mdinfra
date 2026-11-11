@@ -1,40 +1,40 @@
-"""Install mosh and its firewall rule for known SSH sources."""
+"""Install mosh and its firewall rule, with optional SSH source filtering."""
 
 from __future__ import annotations
-
-from typing import Any
 
 from pyinfra.api.deploy import deploy
 from pyinfra.operations import apt, files, systemd
 
-from ..nftables import INCLUDE_DIR, NftablesConfig
+from ..nftables import INCLUDE_DIR
 from ..util import get_template_loader, get_template_path
 
 
 @deploy()
-def ensure(nftables: dict[str, Any] | None = None) -> None:
-    """Install mosh and allow its UDP ports for recorded SSH sources.
+def ensure(
+    require_ssh_connection: bool = True,
+    table_name: str = "filter",
+    input_chain_name: str = "input_new",
+    portrange: tuple[int, int] = (60000, 61000),
+) -> None:
+    """Install mosh and allow its UDP ports, optionally for known SSH sources.
 
-    Run ``mdinfra.deploys.nftables.ensure`` first to install the firewall
-    scaffold and SSH rule. The mosh rule uses ``nftables.table_name`` and
-    restarts nftables when it changes, unless ``nftables.autoreload`` is false.
-    Keep ``nftables.enforce_include_dir`` false to preserve the mosh include.
+    Install a firewall scaffold that uses the configured table and input chain
+    before this deployment. With SSH filtering enabled, an SSH rule must record
+    source addresses in the shared sets. This deployment declares those sets
+    without replacing existing sets or their contents.
+
+    Restart nftables when the mosh rule changes. Keep
+    ``nftables.enforce_include_dir`` false in the nftables deployment to preserve
+    the mosh include. Host data are not read.
 
     Args:
-        nftables: The firewall settings passed to the nftables deployment.
-            Omitted or empty settings use the built-in defaults.
-            Host data are not read.
-
-    Raises:
-        ValueError: If ``nftables.accept_incoming_ssh`` is false.
+        require_ssh_connection: Accept only sources recorded in the
+            ``recent_ssh_connections4`` and ``recent_ssh_connections6`` sets.
+            If false, accept traffic from any source.
+        table_name: The name of the inet table for the mosh rule.
+        input_chain_name: The input chain to extend in the configured table.
+        portrange: The inclusive lower and upper UDP port numbers.
     """
-    config = NftablesConfig.from_host_data(nftables or {})
-    if not config.accept_incoming_ssh:
-        raise ValueError(
-            "mosh requires nftables.accept_incoming_ssh, "
-            "because its firewall rule uses the source addresses recorded by SSH"
-        )
-
     apt.packages(name="Install mosh", packages="mosh", _sudo=True)
     files.directory(
         name=f"Ensure {INCLUDE_DIR} exists",
@@ -61,12 +61,15 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
             "trim_blocks": True,
             "lstrip_blocks": True,
         },
-        config=config,
+        require_ssh_connection=require_ssh_connection,
+        table_name=table_name,
+        input_chain_name=input_chain_name,
+        portrange=portrange,
         _sudo=True,
     )
     systemd.service(
         name="Reload the mosh firewall rule",
         service="nftables.service",
-        restarted=rule.will_change and config.autoreload,
+        restarted=rule.will_change,
         _sudo=True,
     )

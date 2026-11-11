@@ -114,8 +114,9 @@ manager.
 
 The `mdinfra.deploys` modules group operations into deployments. A deployment
 prepares a host for a specific purpose. Deployments take configuration as
-function arguments. They do not read `host.data`. Omitted, `None`, or empty
-dicts use the built-in defaults. Call a deployment from a deploy file:
+function arguments. They do not read `host.data`. For dict arguments, omitted
+values, `None`, or empty dicts use the built-in defaults. Call a deployment
+from a deploy file:
 
 ```python
 from mdinfra.deploys import sshuser
@@ -226,22 +227,53 @@ rule. Run its `ensure` deployment after `nftables.ensure()`:
 ```python
 from mdinfra.deploys import mosh, nftables
 
-firewall = {"table_name": "filter", "accept_incoming_ssh": True}
-nftables.ensure(nftables=firewall)
-mosh.ensure(nftables=firewall)
+nftables.ensure()
+mosh.ensure()
 ```
 
-Pass the same `nftables` dict to both deployments.
-The rule opens UDP ports 60000–61000 only to source addresses that the SSH
-rule records. It needs `nftables.accept_incoming_ssh`, so the deployment rejects
-configurations that disable the SSH rule. It uses `nftables.table_name` and
-restarts nftables when the rule changes, unless `nftables.autoreload` is `false`.
+The deployment takes four arguments, independent of the nftables configuration:
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `require_ssh_connection` | `True` | Accept only known SSH sources. |
+| `table_name` | `"filter"` | The inet table to extend. |
+| `input_chain_name` | `"input_new"` | The input chain to extend. |
+| `portrange` | `(60000, 61000)` | Inclusive lower and upper UDP ports. |
+
+By default, the rule accepts mosh traffic only from known SSH sources.
+It declares the `recent_ssh_connections4` and `recent_ssh_connections6` sets
+with a 30-second timeout. These declarations leave existing sets and their
+contents unchanged. An SSH rule must populate the sets, such as the rule
+installed by `nftables.ensure()` with `accept_incoming_ssh=True`.
+The mosh deployment does not require or inspect that configuration.
+
+To accept mosh traffic from any source, disable SSH filtering:
+
+```python
+mosh.ensure(
+    require_ssh_connection=False,
+    table_name="filter",
+    input_chain_name="input_new",
+    portrange=(62000, 62010),
+)
+```
+
+This mode emits one UDP accept rule for both IP families. It does not declare
+or reference the SSH sets. Its rule comment is `mosh` instead of
+`mosh from known SSH sources`. The deployment configures the firewall range,
+not the mosh server. Use matching ports when starting mosh sessions.
+
+The configured table and input chain need a firewall scaffold that routes
+incoming traffic to that chain. The deployment restarts nftables when its
+rule changes. It does not use the nftables deployment's `autoreload` setting.
 Keep `nftables.enforce_include_dir` set to `false` so that subsequent nftables
 deployments preserve `/etc/nftables/include.d/21-mosh.nft`.
 
-Remove the old `nftables.mosh` option and call `mosh.ensure(nftables=firewall)`
-instead. Move local template overrides from `templates/nftables/mosh.j2` to
-`templates/mosh/rule.j2`. The template still receives the firewall `config`.
+Replace `mosh.ensure(nftables=...)` calls with the individual arguments above.
+Remove the old `nftables.mosh` option and call `mosh.ensure()` instead.
+Move local template overrides from `templates/nftables/mosh.j2` to
+`templates/mosh/rule.j2`. The template receives the four arguments directly,
+not a firewall `config` object.
 
 ### libvirt daemon
 
