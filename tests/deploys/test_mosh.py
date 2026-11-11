@@ -19,7 +19,7 @@ from pyinfra.operations import files
 
 from mdinfra.deploys import mosh
 from mdinfra.nftables import NftablesConfig
-from mdinfra.util import render_template
+from tests import template_env
 
 HOST = "@fake/mosh"
 RULE = "/etc/nftables/include.d/21-mosh.nft"
@@ -110,7 +110,7 @@ def test_restarts_only_for_changed_rule_when_autoreload_enabled(
     content = (
         "# Old rule\n"
         if changed
-        else render_template("mosh/rule.j2", config=NftablesConfig())
+        else template_env.get_template("mosh/rule.j2").render(config=NftablesConfig())
     )
     state = _state({"autoreload": autoreload}, content=content)
     add_deploy(state, mosh.ensure)

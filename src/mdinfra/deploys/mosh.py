@@ -38,6 +38,9 @@ def ensure() -> None:
         mode="0770",
         _sudo=True,
     )
+    loader = get_template_loader()
+    # pyinfra does not use the Jinja loader to resolve src.
+    # TODO: remove once https://github.com/pyinfra-dev/pyinfra/issues/2055 is fixed
     rule = files.template(
         name="Write the mosh firewall rule",
         src=get_template_path("mosh/rule.j2"),
@@ -47,7 +50,7 @@ def ensure() -> None:
         mode="0440",
         create_remote_dir=False,
         jinja_env_kwargs={
-            "loader": get_template_loader(),
+            "loader": loader,
             "autoescape": False,
             "trim_blocks": True,
             "lstrip_blocks": True,

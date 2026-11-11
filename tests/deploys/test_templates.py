@@ -1,0 +1,80 @@
+"""Template resolution and rendering through pyinfra deployments."""
+
+from collections.abc import Callable
+from io import IOBase
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pyinfra.api.deploy import add_deploy
+from pyinfra.api.host import Host
+from pyinfra.api.operations import run_ops
+from pyinfra.api.state import State
+from pyinfra.connectors.fake import FakeConnector
+
+from mdinfra.constants import CACHE_PATH
+from mdinfra.deploys import libvirt_daemon, mosh, motd, nftables
+
+
+@pytest.mark.parametrize(
+    ("deployment", "template_name", "destination"),
+    [
+        (mosh.ensure, "mosh/rule.j2", "/etc/nftables/include.d/21-mosh.nft"),
+        (nftables.ensure, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
+        (
+            libvirt_daemon.ensure,
+            "libvirt/libvirt-hook.sh.j2",
+            "/etc/libvirt/hooks/libvirt-hook.sh",
+        ),
+        (motd.ensure, "motd.j2", str(CACHE_PATH / "motd")),
+    ],
+)
+def test_local_templates_use_pyinfra_context_and_loader(
+    state: State,
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    deployment: Callable[[], None],
+    template_name: str,
+    destination: str,
+) -> None:
+    """Local overrides inherit, include, and render with the pyinfra context."""
+    templates = tmp_path / "templates"
+    local = templates / template_name
+    local.parent.mkdir(parents=True)
+    local.write_text(
+        "{% extends 'base.j2' %}{% block body %}"
+        "{% include 'fragment.j2' %}{% include 'empty.j2' %}{% endblock %}",
+        encoding="utf-8",
+    )
+    (templates / "base.j2").write_text(
+        "BEGIN\n{% block body %}{% endblock %}END\n", encoding="utf-8"
+    )
+    (templates / "fragment.j2").write_text(
+        "{{ host.name }}|{{ inventory.get_host(host.name).name }}|"
+        "{{ state.inventory is sameas inventory }}|<raw>&\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    rendered: list[str] = []
+    original = FakeConnector.put_file
+
+    def upload(
+        self: FakeConnector,
+        filename_or_io: str | IOBase,
+        remote_filename: str,
+        **kwargs: Any,
+    ) -> bool:
+        if remote_filename == destination:
+            assert isinstance(filename_or_io, IOBase)
+            filename_or_io.seek(0)
+            rendered.append(filename_or_io.read())
+            filename_or_io.seek(0)
+        return original(self, filename_or_io, remote_filename, **kwargs)
+
+    monkeypatch.setattr(FakeConnector, "put_file", upload)
+    add_deploy(state, deployment)
+    run_ops(state)
+
+    assert state.results[host].error_ops == 0
+    assert rendered == [f"BEGIN\n{host.name}|{host.name}|True|<raw>&\nEND\n"]

@@ -138,11 +138,14 @@ nftables. Its `ensure` deployment installs the `nftables` package, writes the
 ruleset, and installs and starts a systemd unit that loads the ruleset before
 the network comes up.
 
-The deployment renders files with pyinfra’s `files.template` operation. It
-searches `./templates` before the package templates. It trims whitespace around
-Jinja blocks and preserves trailing newlines. The operation reports file changes
-to control service restarts. A change to the service unit also triggers a
-systemd daemon reload.
+The deployment renders files with pyinfra’s `files.template` operation. The
+Jinja loader searches `./templates` before the package templates. The deployment
+uses `mdinfra.util.get_template_path` to resolve the path passed to
+`files.template`, because pyinfra opens file paths without the loader.
+Jinja uses the same loader for imports and includes.
+The operation trims whitespace around Jinja blocks and preserves trailing
+newlines. The operation reports file changes to control service restarts.
+A change to the service unit also triggers a systemd daemon reload.
 
 ```python
 from mdinfra.deploys import nftables

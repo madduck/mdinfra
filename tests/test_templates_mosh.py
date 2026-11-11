@@ -5,14 +5,14 @@ from __future__ import annotations
 import pytest
 
 from mdinfra.nftables import NftablesConfig
-from mdinfra.util import render_template
+from tests import template_env
 
 
 @pytest.mark.parametrize("table_name", ["filter", "firewall"])
 def test_rule_opens_mosh_for_ssh_sources(table_name: str) -> None:
     """Accept mosh only from recorded SSH sources in the configured table."""
-    rendered = render_template(
-        "mosh/rule.j2", config=NftablesConfig(table_name=table_name)
+    rendered = template_env.get_template("mosh/rule.j2").render(
+        config=NftablesConfig(table_name=table_name)
     )
 
     assert f"table inet {table_name} {{" in rendered

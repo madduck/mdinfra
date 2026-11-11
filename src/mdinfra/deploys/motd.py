@@ -1,13 +1,11 @@
-import importlib.resources
 from io import StringIO
 from pathlib import Path
 
-from jinja2 import FileSystemLoader
 from pyinfra.api.deploy import deploy
 from pyinfra.operations import files
 
 from ..constants import CACHE_PATH
-from ..util import get_template_path
+from ..util import get_template_loader, get_template_path
 
 _MOTD_FILE = CACHE_PATH / "motd"
 _MOTD_HOOK = Path("/etc/update-motd.d/50-mdinfra")
@@ -43,19 +41,13 @@ def ensure() -> None:
         mode=755,
     )
 
-    with importlib.resources.path("mdinfra", "templates") as templates_path:
-        loader = FileSystemLoader(
-            [
-                Path.cwd() / "templates",
-                templates_path,
-            ]
-        )
-        # TODO: remove once https://github.com/pyinfra-dev/pyinfra/issues/2055 is fixed
-        motd_j2 = get_template_path("motd.j2")
-        files.template(
-            src=motd_j2,
-            dest=_MOTD_FILE.__str__(),  # TODO: pathlib instead of str
-            mode=644,
-            create_remote_dir=False,
-            jinja_env_kwargs={"loader": loader},
-        )
+    loader = get_template_loader()
+    # pyinfra does not use the Jinja loader to resolve src.
+    # TODO: remove once https://github.com/pyinfra-dev/pyinfra/issues/2055 is fixed
+    files.template(
+        src=get_template_path("motd.j2"),
+        dest=_MOTD_FILE.__str__(),  # TODO: pathlib instead of str
+        mode=644,
+        create_remote_dir=False,
+        jinja_env_kwargs={"loader": loader},
+    )

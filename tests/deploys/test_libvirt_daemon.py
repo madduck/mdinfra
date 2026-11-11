@@ -20,10 +20,9 @@ from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
-from pyinfra.operations import files
 
 from mdinfra.deploys import libvirt_daemon
-from mdinfra.util import render_template
+from tests import template_env
 
 HOST = "@fake/libvirt"
 DROP_IN = "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf"
@@ -228,22 +227,18 @@ def test_sources_guest_defaults_at_top(tmp_path: Path, original: str) -> None:
 
 def test_renders_guest_defaults_from_host_data(monkeypatch: pytest.MonkeyPatch) -> None:
     """Upload the local file rendered from the nested libvirt host data."""
-    # The fake connector discards uploads, so capture the template context.
-    original = files.template
+    # The fake connector discards uploads, so capture the rendered file.
+    original = FakeConnector.put_file
     rendered: list[str] = []
 
-    def template(**kwargs: Any) -> Any:
-        if kwargs["dest"] == "/etc/default/libvirt-guests.local":
-            rendered.append(
-                render_template(
-                    "libvirt/libvirt-guests.local.j2",
-                    libvirt_guests_defaults=kwargs["libvirt_guests_defaults"],
-                    shell_quote=kwargs["shell_quote"],
-                )
-            )
-        return original(**kwargs)
+    def upload(
+        self: FakeConnector, filename: Any, remote_filename: str, **kwargs: Any
+    ) -> bool:
+        if remote_filename == "/etc/default/libvirt-guests.local":
+            rendered.append(filename.getvalue())
+        return original(self, filename, remote_filename, **kwargs)
 
-    monkeypatch.setattr(files, "template", template)
+    monkeypatch.setattr(FakeConnector, "put_file", upload)
     _commands(data={"libvirt": {"libvirt-guests": {"defaults": {"ON_BOOT": "ignore"}}}})
     assert "ON_BOOT=ignore\n" in rendered[0]
 
@@ -267,8 +262,12 @@ def test_reloads_systemd_for_new_drop_in() -> None:
 def test_reloads_systemd_only_for_changed_units(changed_path: str | None) -> None:
     """Reload systemd if either unit file changes, but not if both match."""
     contents = {
-        DROP_IN: render_template("libvirt/run-before-libvirtd.conf.j2"),
-        RESTORE_UNIT: render_template("libvirt/libvirt-nftables-restore.service.j2"),
+        DROP_IN: template_env.get_template(
+            "libvirt/run-before-libvirtd.conf.j2"
+        ).render(),
+        RESTORE_UNIT: template_env.get_template(
+            "libvirt/libvirt-nftables-restore.service.j2"
+        ).render(),
     }
     if changed_path is not None:
         contents[changed_path] = "# Old configuration\n"

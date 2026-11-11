@@ -19,7 +19,7 @@ from pyinfra.operations import files
 
 from mdinfra.deploys import nftables
 from mdinfra.nftables import NftablesConfig, build_openport_rules, managed_files
-from mdinfra.util import render_template
+from tests import template_env
 
 HOST = "@fake/nftables"
 INCLUDE_DIR = "/etc/nftables/include.d"
@@ -109,7 +109,9 @@ def _contents() -> dict[str, str]:
     """Return the expected files for the default test configuration."""
     config = NftablesConfig.from_host_data({"openports": ["22/tcp SSH"]})
     return {
-        managed.path: render_template(managed.template, **managed.context)
+        managed.path: template_env.get_template(managed.template).render(
+            **managed.context
+        )
         for managed in managed_files(config, build_openport_rules(config))
     }
 

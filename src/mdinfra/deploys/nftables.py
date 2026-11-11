@@ -79,8 +79,11 @@ def ensure() -> None:
     unit_changed = False
     managed_paths: set[str] = set()
 
+    loader = get_template_loader()
     for managed in planned:
         managed_paths.add(managed.path)
+        # pyinfra does not use the Jinja loader to resolve src.
+        # TODO: remove once https://github.com/pyinfra-dev/pyinfra/issues/2055 is fixed
         result = files.template(
             name=f"Write {managed.path}",
             src=get_template_path(managed.template),
@@ -90,7 +93,7 @@ def ensure() -> None:
             mode=managed.mode,
             create_remote_dir=False,
             jinja_env_kwargs={
-                "loader": get_template_loader(),
+                "loader": loader,
                 "autoescape": False,
                 "trim_blocks": True,
                 "lstrip_blocks": True,

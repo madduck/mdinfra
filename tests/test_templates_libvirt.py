@@ -11,7 +11,7 @@ from shlex import quote
 
 import pytest
 
-from mdinfra.util import render_template
+from tests import template_env
 
 
 @pytest.mark.parametrize(
@@ -29,8 +29,7 @@ def test_guest_defaults_preserve_values(tmp_path: Path, value: str | int) -> Non
     """Source each value as literal shell text without command expansion."""
     path = tmp_path / "libvirt-guests.local"
     path.write_text(
-        render_template(
-            "libvirt/libvirt-guests.local.j2",
+        template_env.get_template("libvirt/libvirt-guests.local.j2").render(
             libvirt_guests_defaults={"ON_BOOT": value, "ON_SHUTDOWN": "shutdown"},
             shell_quote=quote,
         ),
@@ -54,16 +53,17 @@ def test_guest_defaults_preserve_values(tmp_path: Path, value: str | int) -> Non
 
 def test_guest_defaults_can_be_empty() -> None:
     """An empty mapping produces no assignments."""
-    rendered = render_template(
-        "libvirt/libvirt-guests.local.j2", libvirt_guests_defaults={}, shell_quote=quote
+    rendered = template_env.get_template("libvirt/libvirt-guests.local.j2").render(
+        libvirt_guests_defaults={}, shell_quote=quote
     )
     assert all(not line or line.startswith("#") for line in rendered.splitlines())
 
 
 def test_firewall_delegates_forwarding() -> None:
     """The include uses the selected table and initial bridge interfaces."""
-    rendered = render_template(
-        "libvirt/integrate-with-libvirt.nft.j2",
+    rendered = template_env.get_template(
+        "libvirt/integrate-with-libvirt.nft.j2"
+    ).render(
         table_name="firewall",
         bridge_interfaces=["virbr0", "virbr1"],
     )
@@ -76,8 +76,9 @@ def test_firewall_delegates_forwarding() -> None:
 
 def test_firewall_starts_with_empty_set() -> None:
     """No machine-specific interfaces appear in the default set."""
-    rendered = render_template(
-        "libvirt/integrate-with-libvirt.nft.j2",
+    rendered = template_env.get_template(
+        "libvirt/integrate-with-libvirt.nft.j2"
+    ).render(
         table_name="filter",
         bridge_interfaces=[],
     )
@@ -155,8 +156,8 @@ def _run_hook(
     logger.chmod(0o755)
     hook = tmp_path / "hook"
     hook.write_text(
-        render_template(
-            "libvirt/integration-with-nft.sh.j2", shell_table_name="firewall"
+        template_env.get_template("libvirt/integration-with-nft.sh.j2").render(
+            shell_table_name="firewall"
         ),
         encoding="utf-8",
     )
@@ -182,7 +183,9 @@ def test_dispatcher_preserves_arguments_and_stdin(tmp_path: Path) -> None:
         helper.chmod(0o755)
     dispatcher = tmp_path / "network"
     dispatcher.write_text(
-        render_template("libvirt/libvirt-hook.sh.j2", hook_dir=quote(str(tmp_path))),
+        template_env.get_template("libvirt/libvirt-hook.sh.j2").render(
+            hook_dir=quote(str(tmp_path))
+        ),
         encoding="utf-8",
     )
     # Execute the trusted dispatcher with helpers created by this test.
@@ -200,7 +203,9 @@ def test_dispatcher_without_parts_directory(tmp_path: Path) -> None:
     """A missing helper directory produces a diagnostic, not a failure."""
     dispatcher = tmp_path / "network"
     dispatcher.write_text(
-        render_template("libvirt/libvirt-hook.sh.j2", hook_dir=quote(str(tmp_path))),
+        template_env.get_template("libvirt/libvirt-hook.sh.j2").render(
+            hook_dir=quote(str(tmp_path))
+        ),
         encoding="utf-8",
     )
     # Execute the trusted dispatcher in the temporary directory.
@@ -215,8 +220,10 @@ def test_dispatcher_without_parts_directory(tmp_path: Path) -> None:
 
 def test_restoration_runs_after_nftables_without_blocking_it() -> None:
     """Restart the restoration service with nftables, after both daemons start."""
-    drop_in = render_template("libvirt/run-before-libvirtd.conf.j2")
-    unit = render_template("libvirt/libvirt-nftables-restore.service.j2")
+    drop_in = template_env.get_template("libvirt/run-before-libvirtd.conf.j2").render()
+    unit = template_env.get_template(
+        "libvirt/libvirt-nftables-restore.service.j2"
+    ).render()
     assert "Before=libvirtd.service" in drop_in
     assert "Wants=libvirt-nftables-restore.service" in drop_in
     assert "ExecStartPost" not in drop_in
@@ -292,7 +299,9 @@ def _run_restore(
     hook.chmod(0o755)
     restore = tmp_path / "restore"
     restore.write_text(
-        render_template("libvirt/restore-nftables.sh.j2", nft_hook=quote(str(hook))),
+        template_env.get_template("libvirt/restore-nftables.sh.j2").render(
+            nft_hook=quote(str(hook))
+        ),
         encoding="utf-8",
     )
     # Run only the trusted script and fake commands in the temporary directory.

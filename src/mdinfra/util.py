@@ -1,6 +1,5 @@
 import importlib.resources
 from pathlib import Path
-from typing import Never
 
 import jinja2
 
@@ -24,44 +23,23 @@ def get_template_loader() -> jinja2.FileSystemLoader:
         )
 
 
-def get_template_path(name: str) -> str | Never:
-    """Return the filesystem path of a template, searched like the loader.
+def get_template_path(name: str) -> str:
+    """Return a template path using the shared loader’s search order.
+
+    pyinfra opens ``src`` without consulting the Jinja loader. Resolve the
+    path here so that local overrides and packaged templates both work.
 
     Args:
         name: The template name, relative to the ``templates`` directory.
 
     Returns:
-        The resolved path of the template.
+        The resolved filesystem path of the template.
 
     Raises:
-        jinja2.TemplateNotFound: If no loader directory holds the template.
+        jinja2.TemplateNotFound: If the template is missing from both locations.
     """
     loader = get_template_loader()
-    _, fname, _ = loader.get_source(
+    _, filename, _ = loader.get_source(
         jinja2.Environment(loader=loader, autoescape=True), name
     )
-    return str(fname)
-
-
-def render_template(name: str, **context: object) -> str:
-    """Render a packaged template and return the result.
-
-    The environment disables HTML autoescaping and trims block whitespace, so
-    the output is plain configuration text.
-
-    Args:
-        name: The template name, relative to the ``templates`` directory.
-        **context: The variables to pass to the template.
-
-    Returns:
-        The rendered text.
-    """
-    environment = jinja2.Environment(
-        loader=get_template_loader(),
-        keep_trailing_newline=True,
-        undefined=jinja2.StrictUndefined,
-        autoescape=False,  # nosec B701 -- plain config text, never HTML
-        trim_blocks=True,
-        lstrip_blocks=True,
-    )
-    return environment.get_template(name).render(**context)
+    return filename

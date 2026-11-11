@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from mdinfra.nftables import NftablesConfig
-from mdinfra.util import render_template
+from tests import template_env
 
 
 def _ruleset(**data: object) -> str:
     """Render the ruleset scaffold for the given host data."""
     config = NftablesConfig.from_host_data(data)
-    return render_template("nftables/ruleset.j2", config=config)
+    return template_env.get_template("nftables/ruleset.j2").render(config=config)
 
 
 def test_ruleset_has_the_three_filter_hooks() -> None:
@@ -109,8 +109,7 @@ def test_ruleset_output_new_empty_when_output_filtered() -> None:
 
 def test_flush_only_manages_the_table_by_default() -> None:
     """By default the prelude deletes only the managed table."""
-    rendered = render_template(
-        "nftables/flush.j2",
+    rendered = template_env.get_template("nftables/flush.j2").render(
         config=NftablesConfig.from_host_data({"table_name": "filter"}),
     )
 
@@ -120,8 +119,7 @@ def test_flush_only_manages_the_table_by_default() -> None:
 
 def test_flush_can_enforce_the_entire_ruleset() -> None:
     """Enforcing the entire ruleset flushes everything."""
-    rendered = render_template(
-        "nftables/flush.j2",
+    rendered = template_env.get_template("nftables/flush.j2").render(
         config=NftablesConfig.from_host_data({"enforce_entire_ruleset": True}),
     )
 
@@ -131,8 +129,7 @@ def test_flush_can_enforce_the_entire_ruleset() -> None:
 
 def test_proto41_without_source() -> None:
     """Without a source restriction the rule accepts from anywhere."""
-    rendered = render_template(
-        "nftables/proto41.j2",
+    rendered = template_env.get_template("nftables/proto41.j2").render(
         config=NftablesConfig.from_host_data({"accept_incoming_proto41": True}),
     )
 
@@ -141,8 +138,7 @@ def test_proto41_without_source() -> None:
 
 def test_proto41_with_source() -> None:
     """A string value restricts the source."""
-    rendered = render_template(
-        "nftables/proto41.j2",
+    rendered = template_env.get_template("nftables/proto41.j2").render(
         config=NftablesConfig.from_host_data(
             {"accept_incoming_proto41": "192.0.2.0/24"}
         ),
@@ -153,8 +149,8 @@ def test_proto41_with_source() -> None:
 
 def test_ssh_rule_uses_rate_limited_sets() -> None:
     """The SSH rule tracks recent source addresses."""
-    rendered = render_template(
-        "nftables/ssh.j2", config=NftablesConfig.from_host_data({})
+    rendered = template_env.get_template("nftables/ssh.j2").render(
+        config=NftablesConfig.from_host_data({})
     )
 
     assert "set recent_ssh_connections4 { type ipv4_addr; timeout 30s; }" in rendered
@@ -163,8 +159,8 @@ def test_ssh_rule_uses_rate_limited_sets() -> None:
 
 def test_accounting_table() -> None:
     """The accounting table counts packets in and out."""
-    rendered = render_template(
-        "nftables/accounting.j2", config=NftablesConfig.from_host_data({})
+    rendered = template_env.get_template("nftables/accounting.j2").render(
+        config=NftablesConfig.from_host_data({})
     )
 
     assert "table inet accounting" in rendered
@@ -174,8 +170,8 @@ def test_accounting_table() -> None:
 
 def test_service_loads_before_network() -> None:
     """The unit loads the ruleset before the network comes up."""
-    rendered = render_template(
-        "nftables/nftables.service.j2", config=NftablesConfig.from_host_data({})
+    rendered = template_env.get_template("nftables/nftables.service.j2").render(
+        config=NftablesConfig.from_host_data({})
     )
 
     assert "Before=network-pre.target shutdown.target" in rendered
@@ -196,7 +192,7 @@ def test_rule_template_records_the_name() -> None:
         chain="input_new",
         dport="22",
     )
-    rendered = render_template("nftables/rule.j2", rule=rule)
+    rendered = template_env.get_template("nftables/rule.j2").render(rule=rule)
 
     assert "# rule: openport_tcp_22" in rendered
     assert "add rule inet filter input_new" in rendered

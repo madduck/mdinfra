@@ -98,6 +98,7 @@ def ensure() -> None:
         .get("defaults", {}),
         "shell_quote": quote,
     }
+    loader = get_template_loader()
     systemd_units = []
     for template, path, group, mode in (
         ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "root", "0755"),
@@ -128,6 +129,8 @@ def ensure() -> None:
             "0644",
         ),
     ):
+        # pyinfra does not use the Jinja loader to resolve src.
+        # TODO: remove once https://github.com/pyinfra-dev/pyinfra/issues/2055 is fixed
         installed = files.template(
             name=f"Write {path}",
             src=get_template_path(f"libvirt/{template}"),
@@ -136,7 +139,7 @@ def ensure() -> None:
             group=group,
             mode=mode,
             create_remote_dir=False,
-            jinja_env_kwargs={"loader": get_template_loader()},
+            jinja_env_kwargs={"loader": loader},
             **context,
             _sudo=True,
         )
