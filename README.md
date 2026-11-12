@@ -310,6 +310,33 @@ Move local template overrides from `templates/nftables/mosh.j2` to
 `templates/mosh/rule.j2`. The template receives the four arguments directly,
 not a firewall `config` object.
 
+### Syncthing
+
+The `mdinfra.deploys.syncthing` module installs the `syncthing` package and
+firewall rules. It does not manage a Syncthing service. Run its `ensure`
+deployment after the firewall deployment:
+
+```python
+from mdinfra.deploys import nftables, syncthing
+
+nftables.ensure()
+syncthing.ensure(input_new_chain="input_new", table_name="filter")
+```
+
+Both arguments are optional and use the defaults shown above. The deployment
+writes `/etc/nftables/include.d/50-syncthing.nft` as `root:adm` with mode `0660`.
+The include accepts TCP port 22000 for file synchronisation and UDP port 21027
+for local discovery, for both IPv4 and IPv6. It extends the specified chain in
+`table inet <table_name>`.
+
+The table and chain must already form part of a firewall that routes incoming
+traffic to that chain. The deployment restarts nftables only when its include
+changes. Keep `nftables.enforce_include_dir` set to `false` to preserve the
+Syncthing include on subsequent firewall deployments.
+
+Local templates can override `templates/syncthing/rule.j2`. The template receives
+`input_new_chain` and `table_name` directly.
+
 ### libvirt daemon
 
 The `mdinfra.deploys.libvirt` module installs libvirt with its network
