@@ -195,7 +195,9 @@ It does not load configured open ports, SSH tracking, or other service exception
 
 Set `safety_22_hatch=False` only when you have another way to access the host.
 The hatch applies to both baseline and complete policies, independently of
-`accept_incoming_ssh`. Pass configuration explicitly, for example
+`accept_incoming_ssh`. To close TCP port 22 in the complete policy, disable both
+options and omit any explicit request for that port. Pass configuration
+explicitly, for example
 `Firewall(host.data.get("nftables", {}))`. The context does not read inventory
 configuration itself.
 
@@ -362,8 +364,10 @@ It preserves other configuration in both files.
 ```python
 from pyinfra import host
 from mdinfra.deploys import libvirt
+from mdinfra.firewall import Firewall
 
-libvirt.ensure_daemon(host.data.get("libvirt", {}))
+with Firewall(host.data.get("nftables", {})) as firewall:
+    libvirt.ensure_daemon(host.data.get("libvirt", {}), firewall=firewall)
 ```
 
 Pass the `libvirt` configuration dictionary explicitly. The deployment does not
@@ -371,9 +375,13 @@ read host data or import the nftables configuration model. Move settings from
 `libvirt_daemon` into `libvirt.daemon`. Keep guest defaults under
 `libvirt.libvirt-guests.defaults`.
 
-The deployment renders seven templates from `src/mdinfra/templates/libvirt`:
+The deployment installs the generic hook dispatcher and guest defaults from
+`src/mdinfra/templates/libvirt`. It registers guest-bridge requirements with the
+firewall context. It does not receive table or chain names.
 
-- `libvirt-hook.sh.j2` installs `/etc/libvirt/hooks/libvirt-hook.sh`.
+The firewall provider owns five templates under
+`src/mdinfra/templates/nftables/libvirt`:
+
 - `integration-with-nft.sh.j2` installs
   `/etc/libvirt/hooks/network.d/integration-with-nft`.
 - `integrate-with-libvirt.nft.j2` installs
@@ -383,7 +391,9 @@ The deployment renders seven templates from `src/mdinfra/templates/libvirt`:
 - `restore-nftables.sh.j2` installs `/usr/local/sbin/restore-nftables`.
 - `libvirt-nftables-restore.service.j2` installs
   `/etc/systemd/system/libvirt-nftables-restore.service`.
-- `libvirt-guests.local.j2` installs `/etc/default/libvirt-guests.local`.
+
+Move local overrides for these five templates to `templates/nftables/libvirt`.
+Keep dispatcher and guest-default overrides in `templates/libvirt`.
 
 The deployment links `/etc/libvirt/hooks/network` to `libvirt-hook.sh` in the
 same directory. It replaces an existing link if the target differs. If the path
@@ -400,6 +410,7 @@ values:
 
 ```python
 libvirt.ensure_daemon(
+    firewall=firewall,
     libvirt={
         "libvirt-guests": {
             "defaults": {
@@ -425,22 +436,13 @@ The network hook adds the bridge to the `libvirt_ifaces` set on `started` and
 removes it on `stopped`. The forwarding rules delegate traffic on these
 interfaces to libvirt's own firewall rules.
 
-This integration needs an existing inet firewall table with `forward_pre` and
-`drop_policy` chains, plus a chain for new incoming traffic. The scaffold from
-`mdinfra.deploys.nftables` supplies these chains. The `table_name` argument defaults
-to `filter`, and `input_chain_name` defaults to `input_new`. Both the hook and the
-include use the supplied table name. Pass matching names for your firewall:
+The provider uses its configured table and internal chains for both rules and
+runtime hooks. Replace the old `table_name` and `input_chain_name` arguments with
+`firewall=firewall`. Configure the table once through
+`Firewall({"table_name": "firewall"})`. Include-directory enforcement cannot remove
+a registered libvirt rule. If you remove the registration, the next complete
+plan removes its rule.
 
-```python
-libvirt.ensure_daemon(
-    host.data.get("libvirt", {}),
-    table_name="firewall",
-    input_chain_name="incoming",
-)
-```
-
-If you use `mdinfra.deploys.nftables`, keep `nftables.enforce_include_dir` set to
-`false` so that it preserves the libvirt include.
 The systemd drop-in orders nftables before `libvirtd.service` and starts
 `libvirt-nftables-restore.service` after nftables starts. The restoration
 service also restarts when nftables restarts. It waits until nftables and
@@ -465,18 +467,19 @@ hosts = [
 ]
 ```
 
-Direct ruleset loads with `nft -f` do not trigger the restoration service.
-After a direct load, run `systemctl restart libvirt-nftables-restore.service`
-to restore active bridges. A failed query marks the restoration service as
-failed. The existing network helper logs nft failures without blocking libvirt.
+The context explicitly starts or restarts bridge restoration after successful
+application of the complete policy. Other direct loads with `nft -f` do not
+trigger it. After such a load, run
+`systemctl restart libvirt-nftables-restore.service` to restore active bridges.
+A failed query marks the restoration service as failed. The existing network
+helper logs nft failures without blocking libvirt.
 This restores only `libvirt_ifaces`, not libvirt’s own firewall tables.
 
-The deployment reloads systemd when either unit file changes. It does not restart
-services or load the firewall include into the running ruleset.
-During a maintenance window, load the nftables rules and restart the relevant
-libvirt daemons to activate the backend and discover the new hooks.
-If networks are already active, restart nftables or run the restoration service
-after loading the firewall include.
+The provider reloads systemd when either integration unit changes. The service
+deployment does not restart libvirt or its networks. Existing daemons can need a
+maintenance restart to activate the selected backend and discover new hooks.
+The baseline temporarily blocks new forwarded connections. The final policy
+restores active bridge membership without restarting guest networks.
 Service restarts and firewall changes can interrupt guest traffic.
 
 ## Legalese

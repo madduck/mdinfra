@@ -10,6 +10,7 @@ import subprocess  # nosec B404
 from pathlib import Path
 from shlex import quote
 from typing import Any, cast
+from unittest.mock import create_autospec
 
 import pytest
 from pyinfra.api.config import Config
@@ -22,11 +23,9 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.deploys import libvirt
-from tests import template_env
+from mdinfra.firewall import Firewall
 
 HOST = "@fake/libvirt"
-DROP_IN = "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf"
-RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
 NETWORK_HOOK = "/etc/libvirt/hooks/network"
 
 
@@ -35,8 +34,6 @@ def _commands(
     backend: str | None = None,
     links: dict[str, str] | None = None,
     libvirt_config: dict[str, Any] | None = None,
-    table_name: str = "filter",
-    input_chain_name: str = "input_new",
     data: dict[str, Any] | None = None,
 ) -> list[str]:
     """Run the deployment and return the commands sent to the fake host."""
@@ -88,12 +85,17 @@ def _commands(
     )
     state = State(inventory, Config())  # type: ignore[no-untyped-call]
     connect_all(state)
+    firewall = create_autospec(Firewall, instance=True)
     add_deploy(
         state,
         libvirt.ensure_daemon,
         libvirt=libvirt_config or {},
-        table_name=table_name,
-        input_chain_name=input_chain_name,
+        firewall=firewall,
+    )
+    firewall.allow_libvirt.assert_called_once_with(
+        bridge_interfaces=(libvirt_config or {})
+        .get("daemon", {})
+        .get("bridge_interfaces", [])
     )
     run_ops(state)
     host = inventory.get_host(HOST)
@@ -165,11 +167,6 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
     ("path", "mode"),
     [
         ("/etc/libvirt/hooks/libvirt-hook.sh", "755"),
-        ("/etc/libvirt/hooks/network.d/integration-with-nft", "755"),
-        ("/etc/nftables/include.d/20-libvirt.nft", "660"),
-        (DROP_IN, "644"),
-        ("/usr/local/sbin/restore-nftables", "755"),
-        (RESTORE_UNIT, "644"),
         ("/etc/default/libvirt-guests.local", "644"),
     ],
 )
@@ -257,94 +254,13 @@ def test_renders_guest_defaults_from_config(monkeypatch: pytest.MonkeyPatch) -> 
     assert "ON_BOOT=ignore\n" in rendered[0]
 
 
-@pytest.mark.parametrize(
-    ("libvirt_config", "table_name", "input_chain_name", "bridges"),
-    [
-        ({}, "filter", "input_new", []),
-        (
-            {"daemon": {"bridge_interfaces": ["virbr0", "virbr1"]}},
-            "firewall",
-            "incoming",
-            ["virbr0", "virbr1"],
-        ),
-    ],
-)
-def test_renders_explicit_firewall_config(
-    monkeypatch: pytest.MonkeyPatch,
-    libvirt_config: dict[str, Any],
-    table_name: str,
-    input_chain_name: str,
-    bridges: list[str],
-) -> None:
-    """Use explicit arguments and ignore unrelated or obsolete host data."""
-    original = FakeConnector.put_file
-    rendered: dict[str, str] = {}
-
-    def upload(
-        self: FakeConnector, filename: Any, remote_filename: str, **kwargs: Any
-    ) -> bool:
-        rendered[remote_filename] = filename.getvalue()
-        return original(self, filename, remote_filename, **kwargs)
-
-    monkeypatch.setattr(FakeConnector, "put_file", upload)
-    _commands(
-        libvirt_config=libvirt_config,
-        table_name=table_name,
-        input_chain_name=input_chain_name,
-        data={
-            "nftables": {"table_name": "unused", "openports": ["invalid"]},
-            "libvirt_daemon": {"bridge_interfaces": ["obsolete0"]},
-            "libvirt": {
-                "daemon": {"bridge_interfaces": ["unused0"]},
-                "libvirt-guests": {"defaults": {"ON_BOOT": "unused"}},
-            },
-        },
+@pytest.mark.parametrize("bridges", [[], ["virbr0", "virbr1"]])
+def test_registers_explicit_bridge_requirements(bridges: list[str]) -> None:
+    """Ignore inventory configuration and delegate all firewall work."""
+    commands = _commands(
+        libvirt_config={"daemon": {"bridge_interfaces": bridges}},
+        data={"libvirt": {"daemon": {"bridge_interfaces": ["unused0"]}}},
     )
-    rules = rendered["/etc/nftables/include.d/20-libvirt.nft"]
-    assert f"table inet {table_name} {{" in rules
-    assert f"chain {input_chain_name} {{" in rules
-    assert ("elements" in rules) == bool(bridges)
-    for bridge in bridges:
-        assert f'"{bridge}"' in rules
-    assert "obsolete0" not in rules
-    assert "unused0" not in rules
-    assert (
-        f"TABLE={quote(table_name)}\n"
-        in rendered["/etc/libvirt/hooks/network.d/integration-with-nft"]
-    )
-    assert "ON_BOOT" not in rendered["/etc/default/libvirt-guests.local"]
-
-
-def test_creates_local_sbin() -> None:
-    """Create the root-owned destination directory for the restoration helper."""
-    commands = _commands()
-    assert "mkdir -p /usr/local/sbin" in commands
-    assert "chmod 755 /usr/local/sbin" in commands
-    assert "chown root:root /usr/local/sbin" in commands
-
-
-def test_reloads_systemd_for_new_drop_in() -> None:
-    """Load the new ordering rule without restarting services."""
-    commands = _commands()
-    assert any("systemctl daemon-reload" in command for command in commands)
-    assert not any("systemctl restart" in command for command in commands)
-
-
-@pytest.mark.parametrize("changed_path", [None, DROP_IN, RESTORE_UNIT])
-def test_reloads_systemd_only_for_changed_units(changed_path: str | None) -> None:
-    """Reload systemd if either unit file changes, but not if both match."""
-    contents = {
-        DROP_IN: template_env.get_template(
-            "libvirt/run-before-libvirtd.conf.j2"
-        ).render(),
-        RESTORE_UNIT: template_env.get_template(
-            "libvirt/libvirt-nftables-restore.service.j2"
-        ).render(),
-    }
-    if changed_path is not None:
-        contents[changed_path] = "# Old configuration\n"
-    commands = _commands(contents)
-    reloads = [command for command in commands if "systemctl daemon-reload" in command]
-    assert len(reloads) == (0 if changed_path is None else 1)
-    assert not any("systemctl restart" in command for command in commands)
-    assert not any("systemctl start" in command for command in commands)
+    assert not any("systemctl" in command for command in commands)
+    assert not any("/etc/nftables" in command for command in commands)
+    assert not any("restore-nftables" in command for command in commands)

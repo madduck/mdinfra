@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from gettext import gettext as _
 from types import TracebackType
 from typing import Any, Literal
 
 from pyinfra.api.host import Host
+from pyinfra.api.operation import OperationMeta
 from pyinfra.context import ctx_host
 from pyinfra.operations import apt, files, server, systemd
 from pyinfra.operations.util import any_changed
@@ -40,12 +42,14 @@ class Firewall:
     """
 
     def __init__(self, nftables: dict[str, Any] | None = None) -> None:
+        """Initialise an empty plan from explicit firewall settings."""
         self._config = NftablesConfig.from_host_data(nftables or {})
         self._host: Host
         self._entered = False
         self._closed = False
         self._ports: dict[str, DportRule] = {}
         self._mosh: tuple[tuple[int, int], bool] | None = None
+        self._libvirt: tuple[str, ...] | None = None
 
     def __enter__(self) -> Firewall:
         """Schedule the baseline before any operations in the context body."""
@@ -152,6 +156,23 @@ class Firewall:
             raise ValueError(_("The Mosh firewall request has conflicting uses"))
         self._mosh = request
 
+    def allow_libvirt(self, *, bridge_interfaces: Sequence[str] = ()) -> None:
+        """Register guest-bridge access and runtime membership updates.
+
+        Args:
+            bridge_interfaces: Initial bridge names. Runtime hooks maintain
+                membership and restoration discovers already active networks.
+
+        Raises:
+            RuntimeError: If the context is not open on this host.
+            ValueError: If registrations disagree on the initial bridges.
+        """
+        self._require_open()
+        bridges = tuple(sorted(set(bridge_interfaces)))
+        if self._libvirt is not None and self._libvirt != bridges:
+            raise ValueError(_("The libvirt firewall request has conflicting uses"))
+        self._libvirt = bridges
+
     def _require_open(self) -> None:
         if not self._entered or self._closed:
             raise RuntimeError(_("The firewall context is closed"))
@@ -215,39 +236,48 @@ class Firewall:
         config = self._config
         rules = [*build_openport_rules(config), *self._ports.values()]
         rules.sort(key=lambda rule: rule.filename)
-        planned = list(managed_files(config, rules))
-        if self._mosh is not None:
-            portrange, require_ssh_connection = self._mosh
-            if require_ssh_connection and not config.accept_incoming_ssh:
-                raise ValueError(_("Mosh requires SSH source tracking"))
-            planned.append(
-                ManagedFile(
-                    f"{INCLUDE_DIR}/21-mosh.nft",
-                    "nftables/mosh.j2",
-                    {
-                        "table_name": config.table_name,
-                        "input_chain_name": "input_new",
-                        "portrange": portrange,
-                        "require_ssh_connection": require_ssh_connection,
-                    },
+        planned = managed_files(
+            config, rules, mosh=self._mosh, libvirt_bridges=self._libvirt
+        )
+        if self._libvirt is not None:
+            for path, group in (
+                ("/etc/libvirt/hooks/network.d", "root"),
+                ("/etc/systemd/system/nftables.service.d", "root"),
+                ("/usr/local/sbin", "root"),
+            ):
+                files.directory(
+                    name=f"Ensure {path} exists",
+                    path=path,
+                    user="root",
+                    group=group,
+                    mode="0755",
+                    _sudo=True,
                 )
-            )
         paths: set[str] = set()
+        units: list[OperationMeta] = []
         for managed in planned:
             if managed.path == SERVICE_FILE:
                 continue
             if managed.path == f"{NFTABLES_DIR}/ruleset.nft":
                 managed = replace(managed, path=f"{NFTABLES_DIR}/candidate.nft")
             paths.add(managed.path)
-            _write(managed)
+            result = _write(managed)
+            if managed.path.endswith((".service", "/run-before-libvirtd.conf")):
+                units.append(result)
         _remove_stale(paths)
+        if units:
+            systemd.daemon_reload(
+                name="Load the libvirt firewall integration units",
+                _if=any_changed(*units),
+                _sudo=True,
+            )
         deployment_host = self._host
 
         def successful() -> bool:
             result = deployment_host.state.results[deployment_host]
             return result.error_ops == 0 and result.ignored_error_ops == 0
 
-        server.shell(
+        applied = server.shell(
             name="Validate, apply, and persist the complete firewall",
             commands=[
                 f"/usr/sbin/nft --check -f {NFTABLES_DIR}/candidate.nft",
@@ -257,6 +287,15 @@ class Firewall:
             _if=successful,
             _sudo=True,
         )
+        if self._libvirt is not None:
+            systemd.service(
+                name="Restore active libvirt bridges after firewall replacement",
+                service="libvirt-nftables-restore.service",
+                running=True,
+                restarted=True,
+                _if=any_changed(applied),
+                _sudo=True,
+            )
 
 
 def _port_range(port: int | tuple[int, int]) -> tuple[int, int]:

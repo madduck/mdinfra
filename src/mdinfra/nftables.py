@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from gettext import gettext as _
+from shlex import quote
 from typing import Any, Literal, Mapping
 
 AddressFamily = Literal["ip", "ip6", "inet"]
@@ -328,6 +330,9 @@ SERVICE_FILE = "/etc/systemd/system/nftables.service"
 def managed_files(
     config: NftablesConfig,
     rules: tuple[DportRule, ...] | list[DportRule],
+    *,
+    mosh: tuple[tuple[int, int], bool] | None = None,
+    libvirt_bridges: tuple[str, ...] | None = None,
 ) -> tuple[ManagedFile, ...]:
     """Return the files the deployment installs for a host.
 
@@ -337,9 +342,15 @@ def managed_files(
     Args:
         config: The host configuration.
         rules: The generated rules.
+        mosh: Optional UDP range and SSH source restriction.
+        libvirt_bridges: Optional initial guest bridges. An empty tuple enables
+            runtime integration without static bridge membership.
 
     Returns:
         The files to install, in install order.
+
+    Raises:
+        ValueError: If Mosh requires SSH tracking but the configuration disables it.
     """
     context: Mapping[str, Any] = {"config": config}
     files: list[ManagedFile] = [
@@ -359,6 +370,73 @@ def managed_files(
         files.append(
             ManagedFile(f"{INCLUDE_DIR}/20-ssh.nft", "nftables/ssh.j2", context)
         )
+
+    if mosh is not None:
+        portrange, require_ssh_connection = mosh
+        if require_ssh_connection and not config.accept_incoming_ssh:
+            raise ValueError(_("Mosh requires SSH source tracking"))
+        files.append(
+            ManagedFile(
+                f"{INCLUDE_DIR}/21-mosh.nft",
+                "nftables/mosh.j2",
+                {
+                    "table_name": config.table_name,
+                    "input_chain_name": "input_new",
+                    "portrange": portrange,
+                    "require_ssh_connection": require_ssh_connection,
+                },
+            )
+        )
+
+    if libvirt_bridges is not None:
+        libvirt_context: Mapping[str, Any] = {
+            "table_name": config.table_name,
+            "input_chain_name": "input_new",
+            "bridge_interfaces": libvirt_bridges,
+            "shell_quote": quote,
+            "nft_hook": quote("/etc/libvirt/hooks/network.d/integration-with-nft"),
+        }
+        for template, path, group, mode in (
+            (
+                "integrate-with-libvirt.nft.j2",
+                f"{INCLUDE_DIR}/20-libvirt.nft",
+                "adm",
+                "0660",
+            ),
+            (
+                "integration-with-nft.sh.j2",
+                "/etc/libvirt/hooks/network.d/integration-with-nft",
+                "root",
+                "0755",
+            ),
+            (
+                "restore-nftables.sh.j2",
+                "/usr/local/sbin/restore-nftables",
+                "root",
+                "0755",
+            ),
+            (
+                "libvirt-nftables-restore.service.j2",
+                "/etc/systemd/system/libvirt-nftables-restore.service",
+                "root",
+                "0644",
+            ),
+            (
+                "run-before-libvirtd.conf.j2",
+                "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
+                "root",
+                "0644",
+            ),
+        ):
+            files.append(
+                ManagedFile(
+                    path,
+                    f"nftables/libvirt/{template}",
+                    libvirt_context,
+                    mode=mode,
+                    group=group,
+                )
+            )
 
     for rule in rules:
         files.append(

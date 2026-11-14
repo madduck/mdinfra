@@ -1,63 +1,43 @@
-"""Install libvirt's network daemons and their nftables integration.
-
-The hooks maintain a set of libvirt bridge interfaces in the host firewall.
-A systemd service restores the set after nftables starts or restarts.
-The firewall delegates forwarding on those interfaces to libvirt's own rules.
-Services are not restarted, so the deployment does not interrupt running guests.
-"""
+"""Install libvirt's network daemons and register guest-bridge requirements."""
 
 from __future__ import annotations
 
 from shlex import quote
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pyinfra.api.deploy import deploy
-from pyinfra.operations import apt, files, systemd
-from pyinfra.operations.util import any_changed
+from pyinfra.operations import apt, files
 
 from ..util import get_template_loader, get_template_path
 
-_INCLUDE_DIR = "/etc/nftables/include.d"
+if TYPE_CHECKING:
+    from ..firewall import Firewall
+
 _HOOK_DIR = "/etc/libvirt/hooks"
-_DROP_IN_DIR = "/etc/systemd/system/nftables.service.d"
-_DROP_IN = f"{_DROP_IN_DIR}/run-before-libvirtd.conf"
-_RESTORE_UNIT = "/etc/systemd/system/libvirt-nftables-restore.service"
 
 
 @deploy()
-def ensure_daemon(
-    libvirt: dict[str, Any],
-    table_name: str = "filter",
-    input_chain_name: str = "input_new",
-) -> None:
-    """Install the libvirt daemon with the nftables firewall backend.
+def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall) -> None:
+    """Install libvirt and register its guest-bridge access requirements.
 
-    Install the network and nwfilter drivers, configure both backends, and
-    install the hooks, firewall include, and systemd units. Restore active
-    bridges after nftables starts or restarts, without replaying other hooks.
-    Reload systemd when either unit file changes. Do not restart services.
+    Install the network and nwfilter drivers and select their nftables backend.
+    The firewall context owns host-firewall rules, runtime membership hooks, and
+    bridge restoration. This deployment does not restart libvirt services.
 
-    Link ``/etc/libvirt/hooks/network`` to ``libvirt-hook.sh``. Replace an
-    existing link if needed. Fail without replacing an existing non-link.
+    Link ``/etc/libvirt/hooks/network`` to the generic dispatcher. Fail rather
+    than replace an existing non-link. The dispatcher runs network hook helpers.
 
-    The ``libvirt.daemon.bridge_interfaces`` configuration supplies the initial
-    bridge interfaces in the firewall set. It defaults to an empty list.
-    Hooks add and remove interfaces when libvirt starts and stops networks.
-    Pass the firewall table and input chain names explicitly when they differ
-    from the defaults. The deployment does not read host data.
-
-    Render ``libvirt.libvirt-guests.defaults`` as shell variable assignments in
-    ``/etc/default/libvirt-guests.local``. Source it at the top of
-    ``/etc/default/libvirt-guests``, preserving the rest of that file.
-    Values are literal text. Later assignments in the main file take precedence.
+    Source ``libvirt.libvirt-guests.defaults`` at the top of the main defaults
+    file without replacing other configuration. Later assignments take precedence.
 
     Args:
-        libvirt: Configuration with ``daemon`` and ``libvirt-guests`` sections.
-        table_name: Existing inet firewall table for the bridge set and rules.
-        input_chain_name: Existing chain that handles new incoming traffic.
+        libvirt: Explicit configuration with ``daemon`` and ``libvirt-guests``
+            sections. ``daemon.bridge_interfaces`` supplies the initial bridges.
+        firewall: Open firewall context that collects the host's requirements.
     """
-    daemon = libvirt.get("daemon", {})
-
+    firewall.allow_libvirt(
+        bridge_interfaces=libvirt.get("daemon", {}).get("bridge_interfaces", [])
+    )
     apt.packages(
         name="Install libvirt daemon and network drivers",
         packages=[
@@ -68,7 +48,6 @@ def ensure_daemon(
         ],
         _sudo=True,
     )
-
     for path in ("/etc/libvirt/network.conf", "/etc/libvirt/nwfilter.conf"):
         files.line(
             name=f"Configure the nftables backend in {path}",
@@ -79,100 +58,49 @@ def ensure_daemon(
             ensure_newline=True,
             _sudo=True,
         )
-
-    for path, group, mode in (
-        (_HOOK_DIR, "root", "0755"),
-        (f"{_HOOK_DIR}/network.d", "root", "0755"),
-        (_INCLUDE_DIR, "adm", "0770"),
-        (_DROP_IN_DIR, "root", "0755"),
-        ("/usr/local/sbin", "root", "0755"),
-    ):
+    for path in (_HOOK_DIR, f"{_HOOK_DIR}/network.d"):
         files.directory(
             name=f"Ensure {path} exists",
             path=path,
             user="root",
-            group=group,
-            mode=mode,
+            group="root",
+            mode="0755",
             _sudo=True,
         )
-
     context = {
         "hook_dir": quote(_HOOK_DIR),
-        "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
-        "table_name": table_name,
-        "input_chain_name": input_chain_name,
-        "bridge_interfaces": daemon.get("bridge_interfaces", []),
         "libvirt_guests_defaults": libvirt.get("libvirt-guests", {}).get(
             "defaults", {}
         ),
         "shell_quote": quote,
     }
-    loader = get_template_loader()
-    systemd_units = []
-    for template, path, group, mode in (
-        ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "root", "0755"),
-        (
-            "integration-with-nft.sh.j2",
-            f"{_HOOK_DIR}/network.d/integration-with-nft",
-            "root",
-            "0755",
-        ),
-        (
-            "integrate-with-libvirt.nft.j2",
-            f"{_INCLUDE_DIR}/20-libvirt.nft",
-            "adm",
-            "0660",
-        ),
-        (
-            "restore-nftables.sh.j2",
-            "/usr/local/sbin/restore-nftables",
-            "root",
-            "0755",
-        ),
-        ("libvirt-nftables-restore.service.j2", _RESTORE_UNIT, "root", "0644"),
-        ("run-before-libvirtd.conf.j2", _DROP_IN, "root", "0644"),
-        (
-            "libvirt-guests.local.j2",
-            "/etc/default/libvirt-guests.local",
-            "root",
-            "0644",
-        ),
+    for template, path, mode in (
+        ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "0755"),
+        ("libvirt-guests.local.j2", "/etc/default/libvirt-guests.local", "0644"),
     ):
-        # pyinfra does not use the Jinja loader to resolve src.
-        # TODO: remove once https://github.com/pyinfra-dev/pyinfra/issues/2055 is fixed
-        installed = files.template(
+        files.template(
             name=f"Write {path}",
             src=get_template_path(f"libvirt/{template}"),
             dest=path,
             user="root",
-            group=group,
+            group="root",
             mode=mode,
             create_remote_dir=False,
-            jinja_env_kwargs={"loader": loader},
+            jinja_env_kwargs={"loader": get_template_loader()},
             **context,
             _sudo=True,
         )
-        if path in (_DROP_IN, _RESTORE_UNIT):
-            systemd_units.append(installed)
-
     files.link(
         name="Install libvirt hook for networks",
         path=f"{_HOOK_DIR}/network",
         target="libvirt-hook.sh",
         _sudo=True,
     )
-
     files.block(
         name="Source local libvirt guest defaults before the main configuration",
         path="/etc/default/libvirt-guests",
         content=". /etc/default/libvirt-guests.local",
         before=True,
         after=True,
-        _sudo=True,
-    )
-
-    systemd.daemon_reload(
-        name="Load the libvirt firewall ordering and restoration units",
-        _if=any_changed(*systemd_units),
         _sudo=True,
     )

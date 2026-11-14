@@ -1,10 +1,9 @@
 {#
     The modernised nftables systemd unit.
 
-    Debian's stock unit loads the ruleset after the network comes up. This
-    unit loads it before the network, so there is no unfiltered window. It
-    replaces the managed tables in one nftables transaction. Stopping the
-    unit leaves the active policy in place.
+    This unit loads the ruleset before the network comes up. It replaces the
+    managed tables in one nftables transaction. Stopping the unit leaves the
+    active policy in place.
 
     Context:
         config: The :class:`mdinfra.nftables.NftablesConfig` for the host.

@@ -78,7 +78,7 @@ def test_local_templates_use_pyinfra_context_and_loader(
     monkeypatch.setattr(FakeConnector, "put_file", upload)
 
     def deploy() -> None:
-        if deployment is mosh.ensure:
+        if deployment in (mosh.ensure, libvirt.ensure_daemon):
             with Firewall() as firewall:
                 deployment(firewall=firewall, **deploy_kwargs)
         else:

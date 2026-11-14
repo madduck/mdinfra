@@ -62,7 +62,7 @@ def test_guest_defaults_can_be_empty() -> None:
 def test_firewall_delegates_forwarding() -> None:
     """The include uses the selected table and initial bridge interfaces."""
     rendered = template_env.get_template(
-        "libvirt/integrate-with-libvirt.nft.j2"
+        "nftables/libvirt/integrate-with-libvirt.nft.j2"
     ).render(
         table_name="firewall",
         input_chain_name="incoming",
@@ -80,7 +80,7 @@ def test_firewall_delegates_forwarding() -> None:
 def test_firewall_starts_with_empty_set() -> None:
     """No machine-specific interfaces appear in the default set."""
     rendered = template_env.get_template(
-        "libvirt/integrate-with-libvirt.nft.j2"
+        "nftables/libvirt/integrate-with-libvirt.nft.j2"
     ).render(
         table_name="filter",
         input_chain_name="input_new",
@@ -181,7 +181,7 @@ def _run_hook(
     logger.chmod(0o755)
     hook = tmp_path / "hook"
     hook.write_text(
-        template_env.get_template("libvirt/integration-with-nft.sh.j2").render(
+        template_env.get_template("nftables/libvirt/integration-with-nft.sh.j2").render(
             table_name=table_name, shell_quote=quote
         ),
         encoding="utf-8",
@@ -245,9 +245,11 @@ def test_dispatcher_without_parts_directory(tmp_path: Path) -> None:
 
 def test_restoration_runs_after_nftables_without_blocking_it() -> None:
     """Restart the restoration service with nftables, after both daemons start."""
-    drop_in = template_env.get_template("libvirt/run-before-libvirtd.conf.j2").render()
+    drop_in = template_env.get_template(
+        "nftables/libvirt/run-before-libvirtd.conf.j2"
+    ).render()
     unit = template_env.get_template(
-        "libvirt/libvirt-nftables-restore.service.j2"
+        "nftables/libvirt/libvirt-nftables-restore.service.j2"
     ).render()
     assert "Before=libvirtd.service" in drop_in
     assert "Wants=libvirt-nftables-restore.service" in drop_in
@@ -324,7 +326,7 @@ def _run_restore(
     hook.chmod(0o755)
     restore = tmp_path / "restore"
     restore.write_text(
-        template_env.get_template("libvirt/restore-nftables.sh.j2").render(
+        template_env.get_template("nftables/libvirt/restore-nftables.sh.j2").render(
             nft_hook=quote(str(hook))
         ),
         encoding="utf-8",
