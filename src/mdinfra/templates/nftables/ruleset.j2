@@ -20,6 +20,10 @@
 {% set table_name = config.table_name %}
 {% set hooks = ["input", "output", "forward"] %}
 
+{% block header %}
+{% include "nftables/flush.j2" %}
+{% endblock %}
+
 {% block sets %}
     set local_ifaces {
         type ifname
@@ -96,10 +100,17 @@
 {% endblock %}
 
 {% block includes %}
+{% block rule_includes %}
 include "/etc/nftables/local.d/*.nft"
 include "/etc/nftables/include.d/*.nft"
+{% endblock %}
 
 table {{ table_family }} {{ table_name }} {
+{% if config.safety_22_hatch %}
+    chain input_new {
+        tcp dport 22 counter accept comment "Management safety hatch"
+    }
+{% endif %}
 {% if config.accept_output %}
     chain output_new {
         accept

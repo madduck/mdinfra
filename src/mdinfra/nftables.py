@@ -183,7 +183,8 @@ class NftablesConfig:
         answer_icmp_echo: Answer ICMP echo requests (ping).
         accept_incoming_proto41: Accept incoming IPv6-in-IP (protocol 41).
             ``True`` accepts from any source, a string restricts the source.
-        accept_incoming_ssh: Install the built-in SSH rule.
+        accept_incoming_ssh: Install the built-in SSH source-tracking rule.
+        safety_22_hatch: Always allow incoming TCP port 22, including on failure.
         accept_output: Accept all outgoing traffic by default.
         reject_instead_of_drop: Reject unwanted packets instead of dropping
             them, so the sender learns about the rejection.
@@ -205,6 +206,7 @@ class NftablesConfig:
     answer_icmp_echo: bool = True
     accept_incoming_proto41: bool | str = False
     accept_incoming_ssh: bool = True
+    safety_22_hatch: bool = True
     accept_output: bool = True
     reject_instead_of_drop: bool = False
     blocklisted_entries: tuple[str, ...] = field(default_factory=tuple)
@@ -235,6 +237,7 @@ class NftablesConfig:
             "answer_icmp_echo",
             "accept_incoming_proto41",
             "accept_incoming_ssh",
+            "safety_22_hatch",
             "accept_output",
             "reject_instead_of_drop",
             "blocklisted_entries",
@@ -260,6 +263,7 @@ class NftablesConfig:
             answer_icmp_echo=_as_bool(data, "answer_icmp_echo", True),
             accept_incoming_proto41=data.get("accept_incoming_proto41", False),
             accept_incoming_ssh=accept_incoming_ssh,
+            safety_22_hatch=_as_bool(data, "safety_22_hatch", True),
             accept_output=_as_bool(data, "accept_output", True),
             reject_instead_of_drop=_as_bool(data, "reject_instead_of_drop", False),
             blocklisted_entries=tuple(data.get("blocklisted_entries", ())),
@@ -340,7 +344,6 @@ def managed_files(
     context: Mapping[str, Any] = {"config": config}
     files: list[ManagedFile] = [
         ManagedFile(f"{NFTABLES_DIR}/ruleset.nft", "nftables/ruleset.j2", context),
-        ManagedFile(f"{NFTABLES_DIR}/flush.nft", "nftables/flush.j2", context),
         ManagedFile(
             f"{INCLUDE_DIR}/00-accounting.nft",
             "nftables/accounting.j2",

@@ -3,7 +3,8 @@
 
     Debian's stock unit loads the ruleset after the network comes up. This
     unit loads it before the network, so there is no unfiltered window. It
-    reuses the split between the flush prelude and the ruleset.
+    replaces the managed tables in one nftables transaction. Stopping the
+    unit leaves the active policy in place.
 
     Context:
         config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
@@ -21,9 +22,8 @@ Type=oneshot
 RemainAfterExit=yes
 ProtectHome=true
 ProtectSystem=full
-ExecStart=/usr/sbin/nft -f /etc/nftables/flush.nft
 ExecStart=/usr/sbin/nft -f /etc/nftables/ruleset.nft
-ExecStop=/usr/sbin/nft -f /etc/nftables/flush.nft
+ExecReload=/usr/sbin/nft -f /etc/nftables/ruleset.nft
 
 [Install]
 WantedBy=sysinit.target

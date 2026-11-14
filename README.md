@@ -169,6 +169,61 @@ inserts command values as shell text without quoting or escaping them.
 The script passes its arguments to the command unchanged. Both operations use
 sudo. An omitted or empty alias mapping installs no scripts.
 
+### Firewall context
+
+`mdinfra.firewall.Firewall` collects network requirements for one host. Create
+it inside your deployment function. Entering the context schedules a baseline
+policy before the operations in the body. Exiting schedules the complete policy.
+These are normal Pyinfra operations, with normal ordering and dry-run output.
+
+```python
+from pyinfra.api.deploy import deploy
+from mdinfra.firewall import Firewall
+
+
+@deploy()
+def configure_host() -> None:
+    with Firewall({"safety_22_hatch": True}) as firewall:
+        firewall.allow_port("web/https", port=443, protocol="tcp")
+        firewall.allow_port("application/data", port=(9000, 9010), protocol="udp")
+```
+
+The baseline permits outgoing traffic, loopback, essential ICMP, and established
+connections. It blocks new incoming and forwarded connections except TCP port 22
+when `safety_22_hatch=True`, the default. It ignores both `local.d` and `include.d`.
+It does not load configured open ports, SSH tracking, or other service exceptions.
+
+Set `safety_22_hatch=False` only when you have another way to access the host.
+The hatch applies to both baseline and complete policies, independently of
+`accept_incoming_ssh`. Pass configuration explicitly, for example
+`Firewall(host.data.get("nftables", {}))`. The context does not read inventory
+configuration itself.
+
+Each `allow_port` call registers an incoming TCP or UDP port or inclusive range.
+The optional `source` and `interface` arguments restrict the match. Use a stable,
+owner-qualified name. Repeating an identical request has no effect. Conflicting
+requests, nested contexts, re-entry, and requests outside the body raise errors.
+
+The context owns every `*.nft` file in `/etc/nftables/include.d`. It removes files
+that the complete plan does not use. Put manually maintained rules in
+`/etc/nftables/local.d`. Both directories load only in the complete policy.
+Declare every service requirement on each run. Omitting a requirement removes it.
+The standalone deployment's `enforce_include_dir` and `autoreload` switches do not
+change the context's ownership or its two mandatory policy applications.
+
+Both policies replace the managed tables in one nftables transaction. The
+complete policy is validated and applied before it replaces the boot policy.
+Until then, `/etc/nftables/ruleset.nft` contains only the baseline. A failed
+operation, including an ignored service error, prevents final application.
+After a failure following baseline activation, the baseline remains active and
+loads on reboot. A Python exception in the body prevents finalisation. It does
+not undo previously scheduled operations.
+
+Every run temporarily removes service exceptions, even when all files match.
+Expect interruptions to new service connections and guest forwarding. Both policy
+applications still execute on an otherwise unchanged run. Stopping the systemd
+unit leaves the current firewall active.
+
 ### nftables firewall
 
 The `mdinfra.deploys.nftables` module manages the host firewall with
@@ -214,7 +269,8 @@ The `nftables` argument holds the firewall settings:
 | `accept_all_icmp` | `false` | Accept all ICMP after a rate limit. |
 | `answer_icmp_echo` | `true` | Answer ICMP echo requests (ping). |
 | `accept_incoming_proto41` | `false` | Accept IPv6-in-IP (see below). |
-| `accept_incoming_ssh` | `true` | Install the built-in SSH rule. |
+| `accept_incoming_ssh` | `true` | Accept SSH and track its sources. |
+| `safety_22_hatch` | `true` | Always permit incoming TCP port 22. |
 | `accept_output` | `true` | Accept outgoing traffic by default. |
 | `reject_instead_of_drop` | `false` | Reject instead of drop. |
 | `openports` | `[]` | Ports to open (see below). |

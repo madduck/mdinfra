@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from pyinfra.api.deploy import deploy
+from pyinfra.api.operation import OperationMeta
 from pyinfra.context import host
 from pyinfra.facts.files import FindFiles
 from pyinfra.operations import apt, files
@@ -22,6 +23,7 @@ from pyinfra.operations import systemd as systemd_ops
 from ..nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
+    ManagedFile,
     NftablesConfig,
     build_openport_rules,
     managed_files,
@@ -83,28 +85,9 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
     unit_changed = False
     managed_paths: set[str] = set()
 
-    loader = get_template_loader()
     for managed in planned:
         managed_paths.add(managed.path)
-        # pyinfra does not use the Jinja loader to resolve src.
-        # TODO: remove once https://github.com/pyinfra-dev/pyinfra/issues/2055 is fixed
-        result = files.template(
-            name=f"Write {managed.path}",
-            src=get_template_path(managed.template),
-            dest=managed.path,
-            user=managed.user,
-            group=managed.group,
-            mode=managed.mode,
-            create_remote_dir=False,
-            jinja_env_kwargs={
-                "loader": loader,
-                "autoescape": False,
-                "trim_blocks": True,
-                "lstrip_blocks": True,
-            },
-            _sudo=True,
-            **managed.context,
-        )
+        result = _write(managed)
         changed = changed or result.will_change
         if managed.path.endswith(_SERVICE):
             unit_changed = unit_changed or result.will_change
@@ -120,6 +103,28 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
         restarted=changed and config.autoreload,
         daemon_reload=unit_changed,
         _sudo=True,
+    )
+
+
+def _write(managed: ManagedFile) -> OperationMeta:
+    """Schedule a template write with the shared loader and file metadata."""
+    # pyinfra opens src without consulting the Jinja loader.
+    return files.template(
+        name=f"Write {managed.path}",
+        src=get_template_path(managed.template),
+        dest=managed.path,
+        user=managed.user,
+        group=managed.group,
+        mode=managed.mode,
+        create_remote_dir=False,
+        jinja_env_kwargs={
+            "loader": get_template_loader(),
+            "autoescape": False,
+            "trim_blocks": True,
+            "lstrip_blocks": True,
+        },
+        _sudo=True,
+        **managed.context,
     )
 
 

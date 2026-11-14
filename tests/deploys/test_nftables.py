@@ -128,7 +128,6 @@ def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
     run_ops(state)
 
     assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")
-    assert _ran(state, "chmod 660 /etc/nftables/flush.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/00-accounting.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/20-ssh.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/50-openport_tcp_22.nft")

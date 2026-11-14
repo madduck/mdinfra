@@ -81,6 +81,7 @@ def test_config_defaults() -> None:
     assert config.answer_icmp_echo is True
     assert config.accept_incoming_proto41 is False
     assert config.accept_incoming_ssh is True
+    assert config.safety_22_hatch is True
     assert config.accept_output is True
     assert config.reject_instead_of_drop is False
     assert config.openports == ()
@@ -101,6 +102,7 @@ def test_config_reads_host_data() -> None:
             "answer_icmp_echo": False,
             "accept_incoming_proto41": "192.0.2.0/24",
             "accept_incoming_ssh": False,
+            "safety_22_hatch": False,
             "accept_output": False,
             "reject_instead_of_drop": True,
             "blocklisted_entries": ["192.0.2.1"],
@@ -119,6 +121,7 @@ def test_config_reads_host_data() -> None:
     assert config.answer_icmp_echo is False
     assert config.accept_incoming_proto41 == "192.0.2.0/24"
     assert config.accept_incoming_ssh is False
+    assert config.safety_22_hatch is False
     assert config.accept_output is False
     assert config.reject_instead_of_drop is True
     assert config.blocklisted_entries == ("192.0.2.1",)
@@ -387,7 +390,6 @@ def test_managed_files_default_set() -> None:
 
     assert paths == [
         f"{NFTABLES_DIR}/ruleset.nft",
-        f"{NFTABLES_DIR}/flush.nft",
         f"{INCLUDE_DIR}/00-accounting.nft",
         f"{INCLUDE_DIR}/20-ssh.nft",
         SERVICE_FILE,

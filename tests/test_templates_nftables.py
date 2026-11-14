@@ -175,8 +175,14 @@ def test_service_loads_before_network() -> None:
     )
 
     assert "Before=network-pre.target shutdown.target" in rendered
-    assert "ExecStart=/usr/sbin/nft -f /etc/nftables/flush.nft" in rendered
+    assert rendered.count("ExecStart=") == 1
     assert "ExecStart=/usr/sbin/nft -f /etc/nftables/ruleset.nft" in rendered
+    assert "ExecReload=/usr/sbin/nft -f /etc/nftables/ruleset.nft" in rendered
+    assert "ExecStop=" not in rendered
+    ruleset = _ruleset()
+    assert ruleset.index("delete table inet filter") < ruleset.index(
+        "table inet filter {"
+    )
 
 
 def test_rule_template_records_the_name() -> None:

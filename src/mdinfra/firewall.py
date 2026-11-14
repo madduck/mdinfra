@@ -1,0 +1,231 @@
+"""Collect host-local network requirements between two firewall applications."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from gettext import gettext as _
+from types import TracebackType
+from typing import Any, Literal
+
+from pyinfra.api.host import Host
+from pyinfra.context import ctx_host
+from pyinfra.operations import apt, files, server, systemd
+from pyinfra.operations.util import any_changed
+
+from .deploys.nftables import _remove_stale, _write
+from .nftables import (
+    INCLUDE_DIR,
+    NFTABLES_DIR,
+    SERVICE_FILE,
+    DportRule,
+    ManagedFile,
+    NftablesConfig,
+    build_openport_rules,
+    managed_files,
+)
+
+
+class Firewall:
+    """Apply a safe baseline, collect requirements, then apply them together.
+
+    Create one instance inside the deployment for each host. Configuration is
+    passed explicitly, not read from inventory data. The context owns every
+    ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
+    only with the complete policy. Both policy boundaries always execute.
+
+    Args:
+        nftables: Firewall settings. The safety hatch defaults to TCP port 22.
+            ``autoreload`` and ``enforce_include_dir`` control only the legacy
+            standalone deployment, not this context.
+    """
+
+    def __init__(self, nftables: dict[str, Any] | None = None) -> None:
+        self._config = NftablesConfig.from_host_data(nftables or {})
+        self._host: Host
+        self._entered = False
+        self._closed = False
+        self._ports: dict[str, DportRule] = {}
+
+    def __enter__(self) -> Firewall:
+        """Schedule the baseline before any operations in the context body."""
+        if self._entered:
+            raise RuntimeError(_("This firewall context was already entered"))
+        current: Host = ctx_host.get()  # type: ignore[no-untyped-call]
+        if getattr(current.data, "_mdinfra_firewall_active", False):
+            raise RuntimeError(_("A firewall context is already active for this host"))
+        self._host = current
+        self._entered = True
+        current.data._mdinfra_firewall_active = True
+        try:
+            with current.arguments(  # type: ignore[call-arg]
+                _ignore_errors=False, _continue_on_error=False
+            ):
+                self._baseline()
+        except BaseException:
+            self._closed = True
+            current.data._mdinfra_firewall_active = False
+            raise
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Schedule complete configuration only after a successful body."""
+        self._closed = True
+        try:
+            if exc_type is None:
+                with self._host.arguments(  # type: ignore[call-arg]
+                    _ignore_errors=False, _continue_on_error=False
+                ):
+                    self._finalise()
+        finally:
+            self._host.data._mdinfra_firewall_active = False
+
+    def allow_port(
+        self,
+        name: str,
+        *,
+        port: int | tuple[int, int],
+        protocol: Literal["tcp", "udp"],
+        source: str | None = None,
+        interface: str | None = None,
+    ) -> None:
+        """Register an incoming port or inclusive range for both IP families.
+
+        Args:
+            name: Stable owner-qualified identifier, such as ``syncthing/sync``.
+            port: Destination port, or inclusive lower and upper ports.
+            protocol: Transport protocol.
+            source: Optional source address or network.
+            interface: Optional incoming interface.
+
+        Raises:
+            RuntimeError: If the context is closed or belongs to another host.
+            ValueError: If ports are invalid or an identifier has conflicting uses.
+        """
+        self._require_open()
+        lower, upper = (port, port) if isinstance(port, int) else port
+        if not 1 <= lower <= upper <= 65535:
+            raise ValueError(_("The port range must be between 1 and 65535"))
+        if protocol not in ("tcp", "udp"):
+            raise ValueError(_("The port protocol must be tcp or udp"))
+        rule = DportRule(
+            name=name,
+            proto=protocol,
+            target="accept",
+            addrfam="inet",
+            table=self._config.table_name,
+            chain="input_new",
+            dport=str(lower) if lower == upper else f"{lower}-{upper}",
+            saddr=source,
+            interface=interface,
+            comment=name,
+        )
+        previous = self._ports.get(rule.filename)
+        if previous is not None and previous != rule:
+            raise ValueError(
+                _("The firewall request has conflicting uses") + f": {name!r}"
+            )
+        self._ports[rule.filename] = rule
+
+    def _require_open(self) -> None:
+        if not self._entered or self._closed:
+            raise RuntimeError(_("The firewall context is closed"))
+        if ctx_host.get() is not self._host:  # type: ignore[no-untyped-call]
+            raise RuntimeError(_("The firewall context belongs to another host"))
+
+    def _baseline(self) -> None:
+        config = replace(
+            self._config,
+            unwalled_ifaces=("lo",),
+            accept_all_icmp=False,
+            accept_output=True,
+        )
+        apt.packages(name="Install nftables", packages="nftables", _sudo=True)
+        for path in (NFTABLES_DIR, f"{NFTABLES_DIR}/local.d", INCLUDE_DIR):
+            files.directory(
+                name=f"Ensure {path} exists",
+                path=path,
+                user="root",
+                group="adm",
+                mode="0770",
+                _sudo=True,
+            )
+        _write(
+            ManagedFile(
+                f"{NFTABLES_DIR}/baseline.nft",
+                "nftables/baseline.j2",
+                {"config": config},
+            )
+        )
+        unit = _write(
+            ManagedFile(
+                SERVICE_FILE,
+                "nftables/nftables.service.j2",
+                {"config": config},
+                mode="0644",
+                group="root",
+            )
+        )
+        server.shell(
+            name="Validate and persist the baseline firewall",
+            commands=[
+                f"/usr/sbin/nft --check -f {NFTABLES_DIR}/baseline.nft",
+                _persist(f"{NFTABLES_DIR}/baseline.nft"),
+            ],
+            _sudo=True,
+        )
+        systemd.daemon_reload(
+            name="Load the firewall unit", _if=any_changed(unit), _sudo=True
+        )
+        systemd.service(
+            name="Apply the baseline firewall",
+            service="nftables.service",
+            running=True,
+            restarted=True,
+            enabled=self._config.boot_enabled,
+            _sudo=True,
+        )
+
+    def _finalise(self) -> None:
+        config = self._config
+        rules = [*build_openport_rules(config), *self._ports.values()]
+        rules.sort(key=lambda rule: rule.filename)
+        planned = managed_files(config, rules)
+        paths: set[str] = set()
+        for managed in planned:
+            if managed.path == SERVICE_FILE:
+                continue
+            if managed.path == f"{NFTABLES_DIR}/ruleset.nft":
+                managed = replace(managed, path=f"{NFTABLES_DIR}/candidate.nft")
+            paths.add(managed.path)
+            _write(managed)
+        _remove_stale(paths)
+        deployment_host = self._host
+
+        def successful() -> bool:
+            result = deployment_host.state.results[deployment_host]
+            return result.error_ops == 0 and result.ignored_error_ops == 0
+
+        server.shell(
+            name="Validate, apply, and persist the complete firewall",
+            commands=[
+                f"/usr/sbin/nft --check -f {NFTABLES_DIR}/candidate.nft",
+                f"/usr/sbin/nft -f {NFTABLES_DIR}/candidate.nft",
+                _persist(f"{NFTABLES_DIR}/candidate.nft"),
+            ],
+            _if=successful,
+            _sudo=True,
+        )
+
+
+def _persist(source: str) -> str:
+    """Return a command that replaces the boot policy without truncating it."""
+    target = f"{NFTABLES_DIR}/ruleset.nft"
+    return (
+        f"install -o root -g adm -m 660 {source} {target}.next"
+        f" && mv -f {target}.next {target}"
+    )
