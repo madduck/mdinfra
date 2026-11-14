@@ -1,9 +1,8 @@
 {#
-    The mosh deployment's UDP accept rule.
+    The firewall provider's Mosh UDP accept rule.
 
-    With SSH filtering enabled, declare the shared address sets and accept only
-    sources recorded by an SSH rule. Existing sets and their contents remain
-    unchanged. Without filtering, accept traffic from any source.
+    With SSH filtering enabled, use the address sets from the provider's SSH
+    tracking rule. Without filtering, accept traffic from any source.
 
     Context:
         require_ssh_connection: Whether to restrict traffic to known SSH sources.

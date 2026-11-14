@@ -14,12 +14,13 @@ from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.constants import CACHE_PATH
 from mdinfra.deploys import libvirt, mosh, motd, nftables
+from mdinfra.firewall import Firewall
 
 
 @pytest.mark.parametrize(
     ("deployment", "deploy_kwargs", "template_name", "destination"),
     [
-        (mosh.ensure, {}, "mosh/rule.j2", "/etc/nftables/include.d/21-mosh.nft"),
+        (mosh.ensure, {}, "nftables/mosh.j2", "/etc/nftables/include.d/21-mosh.nft"),
         (nftables.ensure, {}, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
         (
             libvirt.ensure_daemon,
@@ -35,7 +36,7 @@ def test_local_templates_use_pyinfra_context_and_loader(
     host: Host,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    deployment: Callable[..., None],
+    deployment: Callable[..., Any],
     deploy_kwargs: dict[str, Any],
     template_name: str,
     destination: str,
@@ -75,7 +76,15 @@ def test_local_templates_use_pyinfra_context_and_loader(
         return original(self, filename_or_io, remote_filename, **kwargs)
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
-    add_deploy(state, deployment, **deploy_kwargs)
+
+    def deploy() -> None:
+        if deployment is mosh.ensure:
+            with Firewall() as firewall:
+                deployment(firewall=firewall, **deploy_kwargs)
+        else:
+            deployment(**deploy_kwargs)
+
+    add_deploy(state, deploy)
     run_ops(state)
 
     assert state.results[host].error_ops == 0

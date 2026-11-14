@@ -310,88 +310,46 @@ nftables.ensure(
 )
 ```
 
-### mosh
+### Mosh
 
-The `mdinfra.deploys.mosh` module installs the `mosh` package and its firewall
-rule. Run its `ensure` deployment after `nftables.ensure()`:
-
-```python
-from mdinfra.deploys import mosh, nftables
-
-nftables.ensure()
-mosh.ensure()
-```
-
-The deployment takes four arguments, independent of the nftables configuration:
-
-| Argument | Default | Meaning |
-| --- | --- | --- |
-| `require_ssh_connection` | `True` | Accept only known SSH sources. |
-| `table_name` | `"filter"` | The inet table to extend. |
-| `input_chain_name` | `"input_new"` | The input chain to extend. |
-| `portrange` | `(60000, 61000)` | Inclusive lower and upper UDP ports. |
-
-By default, the rule accepts mosh traffic only from known SSH sources.
-It declares the `recent_ssh_connections4` and `recent_ssh_connections6` sets
-with a 30-second timeout. These declarations leave existing sets and their
-contents unchanged. An SSH rule must populate the sets, such as the rule
-installed by `nftables.ensure()` with `accept_incoming_ssh=True`.
-The mosh deployment does not require or inspect that configuration.
-
-To accept mosh traffic from any source, disable SSH filtering:
+The `mdinfra.deploys.mosh` module installs Mosh and registers its UDP range with
+an open firewall context. It does not write or apply firewall configuration.
 
 ```python
-mosh.ensure(
-    require_ssh_connection=False,
-    table_name="filter",
-    input_chain_name="input_new",
-    portrange=(62000, 62010),
-)
+from mdinfra.deploys import mosh, syncthing
+from mdinfra.firewall import Firewall
+
+with Firewall() as firewall:
+    mosh.ensure(firewall=firewall)
+    syncthing.ensure(firewall=firewall)
 ```
 
-This mode emits one UDP accept rule for both IP families. It does not declare
-or reference the SSH sets. Its rule comment is `mosh` instead of
-`mosh from known SSH sources`. The deployment configures the firewall range,
-not the mosh server. Use matching ports when starting mosh sessions.
+Mosh defaults to `portrange=(60000, 61000)` and
+`require_ssh_connection=True`. The firewall provider owns the SSH address sets
+and rejects the complete plan if SSH tracking is disabled with
+`accept_incoming_ssh=False`. The TCP/22 safety hatch does not supply tracking.
 
-The configured table and input chain need a firewall scaffold that routes
-incoming traffic to that chain. The deployment restarts nftables when its
-rule changes. It does not use the nftables deployment's `autoreload` setting.
-Keep `nftables.enforce_include_dir` set to `false` so that subsequent nftables
-deployments preserve `/etc/nftables/include.d/21-mosh.nft`.
+Set `require_ssh_connection=False` to accept the UDP range from any source.
+Use matching ports when starting Mosh sessions. The deployment does not configure
+the Mosh server. The firewall applies all service requirements together on exit.
 
-Replace `mosh.ensure(nftables=...)` calls with the individual arguments above.
-Remove the old `nftables.mosh` option and call `mosh.ensure()` instead.
-Move local template overrides from `templates/nftables/mosh.j2` to
-`templates/mosh/rule.j2`. The template receives the four arguments directly,
-not a firewall `config` object.
+Replace the old `table_name` and `input_chain_name` arguments with
+`firewall=firewall`. Configure the table once on the context. Move local Mosh
+rule overrides from `templates/mosh/rule.j2` to `templates/nftables/mosh.j2`.
+The provider supplies the table, chain, range, and source restriction.
 
 ### Syncthing
 
-The `mdinfra.deploys.syncthing` module installs the `syncthing` package and
-firewall rules. It does not manage a Syncthing service. Run its `ensure`
-deployment after the firewall deployment:
+The `mdinfra.deploys.syncthing` module installs Syncthing and registers TCP port
+22000 for synchronisation and UDP port 21027 for local discovery. It does not
+manage a Syncthing service. Pass `firewall=firewall` inside the context, as shown
+above. Both ports apply to IPv4 and IPv6.
 
-```python
-from mdinfra.deploys import nftables, syncthing
-
-nftables.ensure()
-syncthing.ensure(input_new_chain="input_new", table_name="filter")
-```
-
-Both arguments are optional and use the defaults shown above. The deployment
-writes `/etc/nftables/include.d/50-syncthing.nft` as `root:adm` with mode `0660`.
-The include accepts TCP port 22000 for file synchronisation and UDP port 21027
-for local discovery, for both IPv4 and IPv6. It extends the specified chain in
-`table inet <table_name>`.
-
-The table and chain must already form part of a firewall that routes incoming
-traffic to that chain. The deployment restarts nftables only when its include
-changes. Keep `nftables.enforce_include_dir` set to `false` to preserve the
-Syncthing include on subsequent firewall deployments.
-
-Local templates can override `templates/syncthing/rule.j2`. The template receives
-`input_new_chain` and `table_name` directly.
+The firewall provider renders these requests with its standard port template.
+The old Syncthing-specific rule template and firewall naming arguments are
+removed. The context removes the obsolete `50-syncthing.nft` include and writes
+rules for the current requests instead. Removing the deploy from the complete
+host declaration also removes its managed access.
 
 ### libvirt daemon
 

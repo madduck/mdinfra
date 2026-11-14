@@ -45,6 +45,7 @@ class Firewall:
         self._entered = False
         self._closed = False
         self._ports: dict[str, DportRule] = {}
+        self._mosh: tuple[tuple[int, int], bool] | None = None
 
     def __enter__(self) -> Firewall:
         """Schedule the baseline before any operations in the context body."""
@@ -107,9 +108,7 @@ class Firewall:
             ValueError: If ports are invalid or an identifier has conflicting uses.
         """
         self._require_open()
-        lower, upper = (port, port) if isinstance(port, int) else port
-        if not 1 <= lower <= upper <= 65535:
-            raise ValueError(_("The port range must be between 1 and 65535"))
+        lower, upper = _port_range(port)
         if protocol not in ("tcp", "udp"):
             raise ValueError(_("The port protocol must be tcp or udp"))
         rule = DportRule(
@@ -130,6 +129,28 @@ class Firewall:
                 _("The firewall request has conflicting uses") + f": {name!r}"
             )
         self._ports[rule.filename] = rule
+
+    def allow_mosh(
+        self,
+        *,
+        portrange: tuple[int, int] = (60000, 61000),
+        require_ssh_connection: bool = True,
+    ) -> None:
+        """Register Mosh access, optionally restricted to recent SSH sources.
+
+        Args:
+            portrange: Inclusive lower and upper UDP ports.
+            require_ssh_connection: Require the firewall's SSH source tracking.
+
+        Raises:
+            RuntimeError: If the context is not open on this host.
+            ValueError: If the range is invalid or requests conflict.
+        """
+        self._require_open()
+        request = (_port_range(portrange), require_ssh_connection)
+        if self._mosh is not None and self._mosh != request:
+            raise ValueError(_("The Mosh firewall request has conflicting uses"))
+        self._mosh = request
 
     def _require_open(self) -> None:
         if not self._entered or self._closed:
@@ -194,7 +215,23 @@ class Firewall:
         config = self._config
         rules = [*build_openport_rules(config), *self._ports.values()]
         rules.sort(key=lambda rule: rule.filename)
-        planned = managed_files(config, rules)
+        planned = list(managed_files(config, rules))
+        if self._mosh is not None:
+            portrange, require_ssh_connection = self._mosh
+            if require_ssh_connection and not config.accept_incoming_ssh:
+                raise ValueError(_("Mosh requires SSH source tracking"))
+            planned.append(
+                ManagedFile(
+                    f"{INCLUDE_DIR}/21-mosh.nft",
+                    "nftables/mosh.j2",
+                    {
+                        "table_name": config.table_name,
+                        "input_chain_name": "input_new",
+                        "portrange": portrange,
+                        "require_ssh_connection": require_ssh_connection,
+                    },
+                )
+            )
         paths: set[str] = set()
         for managed in planned:
             if managed.path == SERVICE_FILE:
@@ -220,6 +257,14 @@ class Firewall:
             _if=successful,
             _sudo=True,
         )
+
+
+def _port_range(port: int | tuple[int, int]) -> tuple[int, int]:
+    """Validate the port boundary shared by ordinary and Mosh requests."""
+    lower, upper = (port, port) if isinstance(port, int) else port
+    if not 1 <= lower <= upper <= 65535:
+        raise ValueError(_("The port range must be between 1 and 65535"))
+    return lower, upper
 
 
 def _persist(source: str) -> str:
