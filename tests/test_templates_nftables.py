@@ -156,14 +156,18 @@ def test_proto41_with_source() -> None:
     assert "input_pre ip saddr 192.0.2.0/24" in rendered
 
 
-def test_ssh_rule_uses_rate_limited_sets() -> None:
-    """The SSH rule tracks recent source addresses."""
+def test_ssh_rule_only_accepts_connections() -> None:
+    """The SSH rule does not own service-specific source tracking."""
     rendered = template_env.get_template("nftables/ssh.j2").render(
         config=NftablesConfig.from_host_data({})
     )
 
-    assert "set recent_ssh_connections4 { type ipv4_addr; timeout 30s; }" in rendered
-    assert "tcp flags syn tcp dport 22 counter jump incoming_ssh" in rendered
+    assert (
+        'tcp flags syn tcp dport 22 counter accept comment "SSH connections"'
+        in rendered
+    )
+    assert "recent_ssh_connections" not in rendered
+    assert "update @" not in rendered
 
 
 def test_accounting_table() -> None:

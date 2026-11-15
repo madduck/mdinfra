@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping
 from gettext import gettext as _
 from types import TracebackType
 from typing import Any, Literal
 
 from pyinfra.api.host import Host
-from pyinfra.api.operation import OperationMeta
 from pyinfra.context import ctx_host
 from pyinfra.operations import apt, files, server, systemd
 from pyinfra.operations.util import any_changed
@@ -22,6 +21,7 @@ from .nftables import (
     ManagedFile,
     NftablesConfig,
     build_openport_rules,
+    fragment_filename,
     managed_files,
 )
 
@@ -48,9 +48,8 @@ class Firewall:
         self._host: Host
         self._entered = False
         self._closed = False
-        self._ports: dict[str, DportRule] = {}
-        self._mosh: tuple[tuple[int, int], bool] | None = None
-        self._libvirt: tuple[str, ...] | None = None
+        self._fragments: dict[str, ManagedFile] = {}
+        self._after_apply: dict[str, Callable[[], None]] = {}
 
     def __enter__(self) -> Firewall:
         """Schedule the baseline before any operations in the context body."""
@@ -83,8 +82,9 @@ class Firewall:
         self._closed = True
         try:
             if exc_type is None:
+                # Pyinfra merges nested _if lists when scheduling callbacks.
                 with self._host.arguments(  # type: ignore[call-arg]
-                    _ignore_errors=False, _continue_on_error=False
+                    _ignore_errors=False, _continue_on_error=False, _if=[]
                 ):
                     self._finalise()
         finally:
@@ -128,51 +128,82 @@ class Firewall:
             interface=interface,
             comment=name,
         )
-        previous = self._ports.get(rule.filename)
-        if previous is not None and previous != rule:
+        self.register_fragment(
+            name, template="nftables/rule.j2", context={"rule": rule}
+        )
+
+    @property
+    def template_context(self) -> dict[str, str]:
+        """Return the shared table and incoming extension-chain names.
+
+        Use these variables when rendering runtime helpers outside the firewall.
+        Registered fragments receive them automatically.
+        """
+        return {"table_name": self._config.table_name, "input_chain_name": "input_new"}
+
+    def register_fragment(
+        self,
+        name: str,
+        *,
+        template: str,
+        context: Mapping[str, Any] | None = None,
+        priority: int = 50,
+    ) -> None:
+        """Register a template for a managed nftables include.
+
+        Fragments can declare sets, chains, and rules. The complete policy loads
+        them by filename. They never load with the baseline.
+
+        Args:
+            name: Stable owner-qualified identifier, shared with port requests.
+            template: Template path relative to the template loader's root.
+            context: Template variables in addition to ``template_context``.
+            priority: Filename prefix from 0 to 99. Lower values load first.
+
+        Raises:
+            RuntimeError: If the context is not open on this host.
+            ValueError: If the name, priority, or registration conflicts.
+        """
+        self._require_open()
+        if not 0 <= priority <= 99:
+            raise ValueError(_("The fragment priority must be between 0 and 99"))
+        filename = fragment_filename(name, priority)
+        managed = ManagedFile(
+            f"{INCLUDE_DIR}/{filename}",
+            template,
+            {**(context or {}), **self.template_context},
+        )
+        # The priority prefix is ordering metadata, not part of the identity.
+        identifier = filename[3:]
+        previous = self._fragments.get(identifier)
+        if previous is not None and previous != managed:
             raise ValueError(
                 _("The firewall request has conflicting uses") + f": {name!r}"
             )
-        self._ports[rule.filename] = rule
+        self._fragments[identifier] = managed
 
-    def allow_mosh(
-        self,
-        *,
-        portrange: tuple[int, int] = (60000, 61000),
-        require_ssh_connection: bool = True,
-    ) -> None:
-        """Register Mosh access, optionally restricted to recent SSH sources.
+    def after_apply(self, name: str, callback: Callable[[], None]) -> None:
+        """Register operations to run after successful complete-policy application.
+
+        The callback schedules normal Pyinfra operations during finalisation.
+        Those operations inherit a condition that skips them if application
+        fails or is skipped. Do not override that condition in the callback.
 
         Args:
-            portrange: Inclusive lower and upper UDP ports.
-            require_ssh_connection: Require the firewall's SSH source tracking.
+            name: Stable owner-qualified callback identifier.
+            callback: Function that schedules the follow-up operations.
 
         Raises:
             RuntimeError: If the context is not open on this host.
-            ValueError: If the range is invalid or requests conflict.
+            ValueError: If the identifier already names a different callback.
         """
         self._require_open()
-        request = (_port_range(portrange), require_ssh_connection)
-        if self._mosh is not None and self._mosh != request:
-            raise ValueError(_("The Mosh firewall request has conflicting uses"))
-        self._mosh = request
-
-    def allow_libvirt(self, *, bridge_interfaces: Sequence[str] = ()) -> None:
-        """Register guest-bridge access and runtime membership updates.
-
-        Args:
-            bridge_interfaces: Initial bridge names. Runtime hooks maintain
-                membership and restoration discovers already active networks.
-
-        Raises:
-            RuntimeError: If the context is not open on this host.
-            ValueError: If registrations disagree on the initial bridges.
-        """
-        self._require_open()
-        bridges = tuple(sorted(set(bridge_interfaces)))
-        if self._libvirt is not None and self._libvirt != bridges:
-            raise ValueError(_("The libvirt firewall request has conflicting uses"))
-        self._libvirt = bridges
+        previous = self._after_apply.get(name)
+        if previous is not None and previous is not callback:
+            raise ValueError(
+                _("The firewall callback has conflicting uses") + f": {name!r}"
+            )
+        self._after_apply[name] = callback
 
     def _require_open(self) -> None:
         if not self._entered or self._closed:
@@ -236,41 +267,24 @@ class Firewall:
 
     def _finalise(self) -> None:
         config = self._config
-        rules = [*build_openport_rules(config), *self._ports.values()]
-        rules.sort(key=lambda rule: rule.filename)
-        planned = managed_files(
-            config, rules, mosh=self._mosh, libvirt_bridges=self._libvirt
-        )
-        if self._libvirt is not None:
-            for path, group in (
-                ("/etc/libvirt/hooks/network.d", "root"),
-                ("/etc/systemd/system/nftables.service.d", "root"),
-                ("/usr/local/sbin", "root"),
-            ):
-                files.directory(
-                    name=f"Ensure {path} exists",
-                    path=path,
-                    user="root",
-                    group=group,
-                    mode="0755",
-                    _sudo=True,
+        planned = {
+            managed.path: managed
+            for managed in managed_files(config, build_openport_rules(config))
+        }
+        for fragment in self._fragments.values():
+            if fragment.path in planned:
+                raise ValueError(
+                    _("The firewall request has conflicting uses")
+                    + f": {fragment.path!r}"
                 )
+            planned[fragment.path] = fragment
         paths: set[str] = set()
-        units: list[OperationMeta] = []
-        for managed in planned:
-            if managed.path in (SERVICE_FILE, f"{NFTABLES_DIR}/baseline.nft"):
+        for path, managed in sorted(planned.items()):
+            if path in (SERVICE_FILE, f"{NFTABLES_DIR}/baseline.nft"):
                 continue
-            paths.add(managed.path)
-            result = _write(managed)
-            if managed.path.endswith((".service", "/run-before-libvirtd.conf")):
-                units.append(result)
+            paths.add(path)
+            _write(managed)
         _remove_stale(paths)
-        if units:
-            systemd.daemon_reload(
-                name="Load the libvirt firewall integration units",
-                _if=any_changed(*units),
-                _sudo=True,
-            )
         deployment_host = self._host
 
         def successful() -> bool:
@@ -287,19 +301,13 @@ class Firewall:
             _if=successful,
             _sudo=True,
         )
-        if self._libvirt is not None:
-            systemd.service(
-                name="Restore active libvirt bridges after firewall replacement",
-                service="libvirt-nftables-restore.service",
-                running=True,
-                restarted=True,
-                _if=any_changed(applied),
-                _sudo=True,
-            )
+        with self._host.arguments(_if=[any_changed(applied)]):  # type: ignore[call-arg]
+            for callback in self._after_apply.values():
+                callback()
 
 
 def _port_range(port: int | tuple[int, int]) -> tuple[int, int]:
-    """Validate the port boundary shared by ordinary and Mosh requests."""
+    """Validate an incoming port or inclusive range."""
     lower, upper = (port, port) if isinstance(port, int) else port
     if not 1 <= lower <= upper <= 65535:
         raise ValueError(_("The port range must be between 1 and 65535"))

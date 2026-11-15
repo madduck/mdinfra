@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from gettext import gettext as _
 from typing import TYPE_CHECKING
 
 from pyinfra.api.deploy import deploy
@@ -27,7 +28,15 @@ def ensure(
             when starting Mosh sessions. This does not configure the server.
     """
     if firewall is not None:
-        firewall.allow_mosh(
-            portrange=portrange, require_ssh_connection=require_ssh_connection
+        if not 1 <= portrange[0] <= portrange[1] <= 65535:
+            raise ValueError(_("The port range must be between 1 and 65535"))
+        firewall.register_fragment(
+            "mosh",
+            template="mosh/rule.j2",
+            priority=21,
+            context={
+                "portrange": portrange,
+                "require_ssh_connection": require_ssh_connection,
+            },
         )
     apt.packages(name="Install mosh", packages="mosh", _sudo=True)

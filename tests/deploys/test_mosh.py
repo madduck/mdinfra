@@ -1,4 +1,4 @@
-"""Tests for Mosh's network requirements without nftables knowledge."""
+"""Tests for Mosh's deployment-owned firewall requirements."""
 
 from typing import cast
 from unittest.mock import create_autospec
@@ -19,7 +19,7 @@ from mdinfra.firewall import Firewall
 def test_installs_package_and_registers_requirement(
     state: State, host: Host, require_ssh_connection: bool, portrange: tuple[int, int]
 ) -> None:
-    """Register the source policy and ports without writing or applying rules."""
+    """Register a Mosh-owned template without applying rules from the deploy."""
     firewall = create_autospec(Firewall, instance=True)
     add_deploy(
         state,
@@ -29,8 +29,14 @@ def test_installs_package_and_registers_requirement(
         portrange=portrange,
     )
     run_ops(state)
-    firewall.allow_mosh.assert_called_once_with(
-        portrange=portrange, require_ssh_connection=require_ssh_connection
+    firewall.register_fragment.assert_called_once_with(
+        "mosh",
+        template="mosh/rule.j2",
+        priority=21,
+        context={
+            "portrange": portrange,
+            "require_ssh_connection": require_ssh_connection,
+        },
     )
     commands = cast(FakeConnector, host.connector).executed_commands
     assert any(" install mosh" in command for command in commands)
@@ -41,6 +47,9 @@ def test_default_requirements(state: State) -> None:
     """Use the existing default range and SSH source restriction."""
     firewall = create_autospec(Firewall, instance=True)
     add_deploy(state, mosh.ensure, firewall=firewall)
-    firewall.allow_mosh.assert_called_once_with(
-        portrange=(60000, 61000), require_ssh_connection=True
+    firewall.register_fragment.assert_called_once_with(
+        "mosh",
+        template="mosh/rule.j2",
+        priority=21,
+        context={"portrange": (60000, 61000), "require_ssh_connection": True},
     )

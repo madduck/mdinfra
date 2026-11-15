@@ -206,6 +206,38 @@ The optional `source` and `interface` arguments restrict the match. Use a stable
 owner-qualified name. Repeating an identical request has no effect. Conflicting
 requests, nested contexts, re-entry, and requests outside the body raise errors.
 
+For sets, custom chains, and other nftables rules, register a template fragment:
+
+```python
+firewall.register_fragment(
+    "application/custom",
+    template="application/firewall.j2",
+    context={"port": 9000},
+    priority=30,
+)
+```
+
+The firewall renders this template into `include.d/30-application_custom.nft`.
+The priority ranges from 0 to 99 and defaults to 50. Lower prefixes load first.
+Names share a namespace with `allow_port` requests. Identical registrations have
+no effect. Conflicting registrations and collisions with built-in files fail.
+The fragment receives `table_name` and `input_chain_name` from the firewall.
+Caller variables cannot replace those values. Use `firewall.template_context`
+when rendering helper scripts that need the same table and chain names.
+
+Fragments can extend the scaffold's `input_pre`, `input_new`, `forward_pre`,
+`forward_new`, `output_pre`, and `output_new` chains. The `_pre` chains run before
+connection-state handling. The `_new` chains handle new connections.
+Deployments own their templates, helper scripts, and service units. The firewall
+collects their fragments without knowing which services use them.
+
+Use `firewall.after_apply("application/restore", restore)` to register a callback
+that schedules Pyinfra operations after the complete policy applies.
+The firewall calls `restore()` during finalisation, not during remote execution.
+Its operations inherit an `_if` condition that requires successful application.
+Do not replace that condition in the callback. Repeating the same name and
+callback has no effect. A different callback under the same name fails.
+
 The context owns every `*.nft` file in `/etc/nftables/include.d`. It removes files
 that the complete plan does not use. Put manually maintained rules in
 `/etc/nftables/local.d`. Both directories load only in the complete policy.
@@ -293,7 +325,7 @@ The `nftables` argument holds the firewall settings:
 | `accept_all_icmp` | `false` | Accept all ICMP after a rate limit. |
 | `answer_icmp_echo` | `true` | Answer ICMP echo requests (ping). |
 | `accept_incoming_proto41` | `false` | Accept IPv6-in-IP (see below). |
-| `accept_incoming_ssh` | `true` | Accept SSH and track its sources. |
+| `accept_incoming_ssh` | `true` | Accept incoming SSH. |
 | `safety_22_hatch` | `true` | Always permit incoming TCP port 22. |
 | `accept_output` | `true` | Accept outgoing traffic by default. |
 | `reject_instead_of_drop` | `false` | Reject instead of drop. |
@@ -351,18 +383,21 @@ with Firewall() as firewall:
 ```
 
 Mosh defaults to `portrange=(60000, 61000)` and
-`require_ssh_connection=True`. The firewall provider owns the SSH address sets
-and rejects the complete plan if SSH tracking is disabled with
-`accept_incoming_ssh=False`. The TCP/22 safety hatch does not supply tracking.
+`require_ssh_connection=True`. The Mosh deployment owns the IPv4 and IPv6
+`recent_ssh_connections` sets and the rules that populate them. Entries expire
+30 seconds after the last matching packet. This tracks SSH SYN sources, not
+successful SSH logins. The tracking rules do not accept SSH traffic.
+`accept_incoming_ssh` controls the built-in SSH accept rule independently.
 
 Set `require_ssh_connection=False` to accept the UDP range from any source.
 Use matching ports when starting Mosh sessions. The deployment does not configure
 the Mosh server. The firewall applies all service requirements together on exit.
 
 Replace the old `table_name` and `input_chain_name` arguments with
-`firewall=firewall`. Configure the table once on the context. Move local Mosh
-rule overrides from `templates/mosh/rule.j2` to `templates/nftables/mosh.j2`.
-The provider supplies the table, chain, range, and source restriction.
+`firewall=firewall`. Configure the table once on the context. Keep local Mosh
+rule overrides in `templates/mosh/rule.j2`. Move overrides from
+`templates/nftables/mosh.j2` back to that path. The firewall supplies the table
+and input chain. Mosh supplies the range and source restriction.
 
 ### Syncthing
 
@@ -403,12 +438,12 @@ read host data or import the nftables configuration model. Move settings from
 The deployment installs the generic hook dispatcher and guest defaults from
 `src/mdinfra/templates/libvirt`. If you pass an open firewall context, it
 registers guest-bridge requirements. Omit `firewall` or pass `None` to skip this
-registration and the provider-owned rules, hooks, and restoration units.
+registration and the libvirt-specific rules, hooks, and restoration units.
 Package installation, backend selection, the generic dispatcher, and guest
 defaults stay unchanged. The deployment does not receive table or chain names.
 
-The firewall provider owns five templates under
-`src/mdinfra/templates/nftables/libvirt`:
+The libvirt deployment owns five integration templates under
+`src/mdinfra/templates/libvirt`:
 
 - `integration-with-nft.sh.j2` installs
   `/etc/libvirt/hooks/network.d/integration-with-nft`.
@@ -420,8 +455,8 @@ The firewall provider owns five templates under
 - `libvirt-nftables-restore.service.j2` installs
   `/etc/systemd/system/libvirt-nftables-restore.service`.
 
-Move local overrides for these five templates to `templates/nftables/libvirt`.
-Keep dispatcher and guest-default overrides in `templates/libvirt`.
+Keep local overrides for all libvirt templates in `templates/libvirt`.
+Move overrides from `templates/nftables/libvirt` back to that directory.
 
 The deployment links `/etc/libvirt/hooks/network` to `libvirt-hook.sh` in the
 same directory. It replaces an existing link if the target differs. If the path
@@ -464,7 +499,7 @@ The network hook adds the bridge to the `libvirt_ifaces` set on `started` and
 removes it on `stopped`. The forwarding rules delegate traffic on these
 interfaces to libvirt's own firewall rules.
 
-The provider uses its configured table and internal chains for both rules and
+The deployment uses the firewall's rendering context for both rules and
 runtime hooks. Replace the old `table_name` and `input_chain_name` arguments with
 `firewall=firewall`. Configure the table once through
 `Firewall({"table_name": "firewall"})`. Include-directory enforcement cannot remove
@@ -503,9 +538,10 @@ A failed query marks the restoration service as failed. The existing network
 helper logs nft failures without blocking libvirt.
 This restores only `libvirt_ifaces`, not libvirt’s own firewall tables.
 
-The provider reloads systemd when either integration unit changes. The service
-deployment does not restart libvirt or its networks. Existing daemons can need a
-maintenance restart to activate the selected backend and discover new hooks.
+The libvirt deployment reloads systemd when either integration unit changes.
+It registers a post-apply callback to restore active bridge membership.
+The deployment does not restart libvirt or its networks. Existing daemons can
+need a maintenance restart to activate the selected backend and discover new hooks.
 The baseline temporarily blocks new forwarded connections. The final policy
 restores active bridge membership without restarting guest networks.
 Service restarts and firewall changes can interrupt guest traffic.

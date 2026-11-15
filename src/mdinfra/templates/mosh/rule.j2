@@ -1,8 +1,7 @@
 {#
-    The firewall provider's Mosh UDP accept rule.
-
-    With SSH filtering enabled, use the address sets from the provider's SSH
-    tracking rule. Without filtering, accept traffic from any source.
+    Mosh owns its UDP accept rules and recent-SSH source tracking.
+    Tracking does not accept SSH traffic. The host's SSH policy controls access.
+    Without filtering, accept UDP traffic from any source.
 
     Context:
         require_ssh_connection: Whether to restrict traffic to known SSH sources.
@@ -11,6 +10,17 @@
         portrange: The inclusive lower and upper UDP port numbers.
 #}
 table inet {{ table_name }} {
+{% if require_ssh_connection %}
+    set recent_ssh_connections4 { type ipv4_addr; flags dynamic,timeout; timeout 30s; }
+    set recent_ssh_connections6 { type ipv6_addr; flags dynamic,timeout; timeout 30s; }
+
+    chain input_pre {
+        ct state new tcp flags syn tcp dport 22 \
+            update @recent_ssh_connections4 { ip saddr }
+        ct state new tcp flags syn tcp dport 22 \
+            update @recent_ssh_connections6 { ip6 saddr }
+    }
+{% endif %}
     chain {{ input_chain_name }} {
 {% if require_ssh_connection %}
         ip saddr @recent_ssh_connections4 udp dport {{ portrange[0] }}-{{ portrange[1] }} \

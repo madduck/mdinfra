@@ -1,27 +1,6 @@
-{#
-    The built-in rule that accepts incoming SSH.
-
-    It matches only the SYN packet, so the connection-tracking state machine
-    accepts the rest of the connection. The per-source address sets it fills
-    are used by the mosh rule (``21-mosh.nft``) to open mosh for those hosts
-    that have had SSH sessions.
-
-    Context:
-        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
-#}
+{# Accept SSH independently of any service-specific source tracking. #}
 table inet {{ config.table_name }} {
-
-    set recent_ssh_connections4 { type ipv4_addr; timeout 30s; }
-    set recent_ssh_connections6 { type ipv6_addr; timeout 30s; }
-
-    chain incoming_ssh {
-        update @recent_ssh_connections4 { ip saddr } \
-            accept comment "SSH connections"
-        update @recent_ssh_connections6 { ip6 saddr } \
-            accept comment "SSH connections"
-    }
-
     chain input_new {
-        tcp flags syn tcp dport 22 counter jump incoming_ssh
+        tcp flags syn tcp dport 22 counter accept comment "SSH connections"
     }
 }

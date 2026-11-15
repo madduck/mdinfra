@@ -1,4 +1,4 @@
-"""Firewall-owned libvirt rules, hooks, and runtime restoration."""
+"""Libvirt-owned rules and restoration through the generic firewall API."""
 
 from __future__ import annotations
 
@@ -13,11 +13,12 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.operations import server
 
+from mdinfra.deploys import libvirt
 from mdinfra.firewall import Firewall
 
 
 @pytest.mark.parametrize("bridges", [[], ["virbr0", "virbr1"]])
-def test_provider_installs_integration_and_restores_after_final_apply(
+def test_deploy_installs_integration_and_restores_after_final_apply(
     state: State,
     host: Host,
     bridges: list[str],
@@ -34,7 +35,9 @@ def test_provider_installs_integration_and_restores_after_final_apply(
 
     def deploy() -> None:
         with Firewall({"table_name": "firewall"}) as firewall:
-            firewall.allow_libvirt(bridge_interfaces=bridges)
+            libvirt.ensure_daemon(
+                libvirt={"daemon": {"bridge_interfaces": bridges}}, firewall=firewall
+            )
 
     with patch.object(FakeConnector, "put_file", upload):
         add_deploy(state, deploy)
@@ -77,10 +80,18 @@ def test_conflicting_libvirt_requests_fail(state: State) -> None:
 
     def deploy() -> None:
         with Firewall() as firewall:
-            firewall.allow_libvirt(bridge_interfaces=["virbr0"])
-            firewall.allow_libvirt(bridge_interfaces=["virbr0", "virbr0"])
+            libvirt.ensure_daemon(
+                libvirt={"daemon": {"bridge_interfaces": ["virbr0"]}}, firewall=firewall
+            )
+            libvirt.ensure_daemon(
+                libvirt={"daemon": {"bridge_interfaces": ["virbr0", "virbr0"]}},
+                firewall=firewall,
+            )
             with pytest.raises(ValueError, match="conflicting"):
-                firewall.allow_libvirt(bridge_interfaces=["virbr1"])
+                libvirt.ensure_daemon(
+                    libvirt={"daemon": {"bridge_interfaces": ["virbr1"]}},
+                    firewall=firewall,
+                )
 
     add_deploy(state, deploy)
 
@@ -97,7 +108,7 @@ def test_ignored_service_error_does_not_restore_bridges(
 
     def deploy() -> None:
         with Firewall() as firewall:
-            firewall.allow_libvirt()
+            libvirt.ensure_daemon(libvirt={}, firewall=firewall)
             server.shell(commands="failed-service", _ignore_errors=True)
 
     with patch.object(FakeConnector, "run_shell_command", run):

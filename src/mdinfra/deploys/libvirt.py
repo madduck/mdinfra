@@ -6,9 +6,13 @@ from shlex import quote
 from typing import TYPE_CHECKING, Any
 
 from pyinfra.api.deploy import deploy
-from pyinfra.operations import apt, files
+from pyinfra.api.operation import OperationMeta
+from pyinfra.operations import apt, files, systemd
+from pyinfra.operations.util import any_changed
 
+from ..nftables import ManagedFile
 from ..util import get_template_loader, get_template_path
+from .nftables import _write
 
 if TYPE_CHECKING:
     from ..firewall import Firewall
@@ -21,8 +25,9 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     """Install libvirt and optionally register its guest-bridge access requirements.
 
     Install the network and nwfilter drivers and select their nftables backend.
-    The firewall context owns host-firewall rules, runtime membership hooks, and
-    bridge restoration. This deployment does not restart libvirt services.
+    This deployment owns host-firewall rules, runtime membership hooks, and
+    bridge restoration. The firewall context applies the rules and schedules
+    restoration after successful application. Libvirt services are not restarted.
 
     Link ``/etc/libvirt/hooks/network`` to the generic dispatcher. Fail rather
     than replace an existing non-link. The dispatcher runs network hook helpers.
@@ -37,9 +42,17 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
             If omitted or None, skip firewall registration.
     """
     if firewall is not None:
-        firewall.allow_libvirt(
-            bridge_interfaces=libvirt.get("daemon", {}).get("bridge_interfaces", [])
+        firewall.register_fragment(
+            "libvirt",
+            template="libvirt/integrate-with-libvirt.nft.j2",
+            priority=20,
+            context={
+                "bridge_interfaces": tuple(
+                    sorted(set(libvirt.get("daemon", {}).get("bridge_interfaces", [])))
+                )
+            },
         )
+        firewall.after_apply("libvirt/restore", _restore_bridges)
     apt.packages(
         name="Install libvirt daemon and network drivers",
         packages=[
@@ -104,5 +117,66 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         content=". /etc/default/libvirt-guests.local",
         before=True,
         after=True,
+        _sudo=True,
+    )
+    if firewall is not None:
+        for path in ("/etc/systemd/system/nftables.service.d", "/usr/local/sbin"):
+            files.directory(
+                name=f"Ensure {path} exists",
+                path=path,
+                user="root",
+                group="root",
+                mode="0755",
+                _sudo=True,
+            )
+        integration_context = {
+            **firewall.template_context,
+            "shell_quote": quote,
+            "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
+        }
+        units: list[OperationMeta] = []
+        for template, path, mode in (
+            (
+                "integration-with-nft.sh.j2",
+                f"{_HOOK_DIR}/network.d/integration-with-nft",
+                "0755",
+            ),
+            ("restore-nftables.sh.j2", "/usr/local/sbin/restore-nftables", "0755"),
+            (
+                "libvirt-nftables-restore.service.j2",
+                "/etc/systemd/system/libvirt-nftables-restore.service",
+                "0644",
+            ),
+            (
+                "run-before-libvirtd.conf.j2",
+                "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
+                "0644",
+            ),
+        ):
+            result = _write(
+                ManagedFile(
+                    path,
+                    f"libvirt/{template}",
+                    integration_context,
+                    mode=mode,
+                    group="root",
+                )
+            )
+            if path.endswith((".service", ".conf")):
+                units.append(result)
+        systemd.daemon_reload(
+            name="Load the libvirt firewall integration units",
+            _if=any_changed(*units),
+            _sudo=True,
+        )
+
+
+def _restore_bridges() -> None:
+    """Schedule bridge restoration after the firewall replaces its sets."""
+    systemd.service(
+        name="Restore active libvirt bridges after firewall replacement",
+        service="libvirt-nftables-restore.service",
+        running=True,
+        restarted=True,
         _sudo=True,
     )

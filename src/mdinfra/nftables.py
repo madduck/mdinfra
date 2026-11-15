@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from gettext import gettext as _
-from shlex import quote
 from typing import Any, Literal, Mapping
 
 AddressFamily = Literal["ip", "ip6", "inet"]
@@ -110,8 +108,7 @@ class DportRule:
         any run of non-alphanumeric characters replaced by a single
         underscore, matching the Puppet module.
         """
-        sanitised = _sanitise(self.name)
-        return f"{self.prio:02d}-{sanitised}.nft"
+        return fragment_filename(self.name, self.prio)
 
     def to_command(self) -> str:
         """Return the nftables statement that adds this rule to its chain.
@@ -185,7 +182,7 @@ class NftablesConfig:
         answer_icmp_echo: Answer ICMP echo requests (ping).
         accept_incoming_proto41: Accept incoming IPv6-in-IP (protocol 41).
             ``True`` accepts from any source, a string restricts the source.
-        accept_incoming_ssh: Install the built-in SSH source-tracking rule.
+        accept_incoming_ssh: Install the built-in SSH accept rule.
         safety_22_hatch: Always allow incoming TCP port 22, including on failure.
         accept_output: Accept all outgoing traffic by default.
         reject_instead_of_drop: Reject unwanted packets instead of dropping
@@ -340,9 +337,6 @@ SERVICE_FILE = "/etc/systemd/system/nftables.service"
 def managed_files(
     config: NftablesConfig,
     rules: tuple[DportRule, ...] | list[DportRule],
-    *,
-    mosh: tuple[tuple[int, int], bool] | None = None,
-    libvirt_bridges: tuple[str, ...] | None = None,
 ) -> tuple[ManagedFile, ...]:
     """Return the files the deployment installs for a host.
 
@@ -353,15 +347,9 @@ def managed_files(
     Args:
         config: The host configuration.
         rules: The generated rules.
-        mosh: Optional UDP range and SSH source restriction.
-        libvirt_bridges: Optional initial guest bridges. An empty tuple enables
-            runtime integration without static bridge membership.
 
     Returns:
         The files to install, in install order.
-
-    Raises:
-        ValueError: If Mosh requires SSH tracking but the configuration disables it.
     """
     context: Mapping[str, Any] = {"config": config}
     files: list[ManagedFile] = [
@@ -386,73 +374,6 @@ def managed_files(
         files.append(
             ManagedFile(f"{INCLUDE_DIR}/20-ssh.nft", "nftables/ssh.j2", context)
         )
-
-    if mosh is not None:
-        portrange, require_ssh_connection = mosh
-        if require_ssh_connection and not config.accept_incoming_ssh:
-            raise ValueError(_("Mosh requires SSH source tracking"))
-        files.append(
-            ManagedFile(
-                f"{INCLUDE_DIR}/21-mosh.nft",
-                "nftables/mosh.j2",
-                {
-                    "table_name": config.table_name,
-                    "input_chain_name": "input_new",
-                    "portrange": portrange,
-                    "require_ssh_connection": require_ssh_connection,
-                },
-            )
-        )
-
-    if libvirt_bridges is not None:
-        libvirt_context: Mapping[str, Any] = {
-            "table_name": config.table_name,
-            "input_chain_name": "input_new",
-            "bridge_interfaces": libvirt_bridges,
-            "shell_quote": quote,
-            "nft_hook": quote("/etc/libvirt/hooks/network.d/integration-with-nft"),
-        }
-        for template, path, group, mode in (
-            (
-                "integrate-with-libvirt.nft.j2",
-                f"{INCLUDE_DIR}/20-libvirt.nft",
-                "adm",
-                "0660",
-            ),
-            (
-                "integration-with-nft.sh.j2",
-                "/etc/libvirt/hooks/network.d/integration-with-nft",
-                "root",
-                "0755",
-            ),
-            (
-                "restore-nftables.sh.j2",
-                "/usr/local/sbin/restore-nftables",
-                "root",
-                "0755",
-            ),
-            (
-                "libvirt-nftables-restore.service.j2",
-                "/etc/systemd/system/libvirt-nftables-restore.service",
-                "root",
-                "0644",
-            ),
-            (
-                "run-before-libvirtd.conf.j2",
-                "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
-                "root",
-                "0644",
-            ),
-        ):
-            files.append(
-                ManagedFile(
-                    path,
-                    f"nftables/libvirt/{template}",
-                    libvirt_context,
-                    mode=mode,
-                    group=group,
-                )
-            )
 
     for rule in rules:
         files.append(
@@ -567,15 +488,15 @@ def _openport_name(proto: Protocol, port: str, interface: str | None) -> str:
     return name
 
 
-def _sanitise(name: str) -> str:
-    """Return a file-name-safe version of a rule name.
+def fragment_filename(name: str, priority: int) -> str:
+    """Return an ordered, file-name-safe identifier for a rule or fragment.
 
     Args:
-        name: The rule name.
+        name: The owner-qualified identifier.
+        priority: Numeric prefix for the include file.
 
     Returns:
-        The lowercased name with each run of non-alphanumeric characters
-        replaced by a single underscore.
+        The prefix and lowercased name, with punctuation replaced by underscores.
     """
     out: list[str] = []
     for char in name.lower():
@@ -583,7 +504,7 @@ def _sanitise(name: str) -> str:
             out.append(char)
         elif out and out[-1] != "_":
             out.append("_")
-    return "".join(out).strip("_")
+    return f"{priority:02d}-{''.join(out).strip('_')}.nft"
 
 
 def _as_bool(data: Mapping[str, Any], key: str, default: bool) -> bool:

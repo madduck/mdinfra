@@ -20,7 +20,7 @@ from mdinfra.firewall import Firewall
 @pytest.mark.parametrize(
     ("deployment", "deploy_kwargs", "template_name", "destination"),
     [
-        (mosh.ensure, {}, "nftables/mosh.j2", "/etc/nftables/include.d/21-mosh.nft"),
+        (mosh.ensure, {}, "mosh/rule.j2", "/etc/nftables/include.d/21-mosh.nft"),
         (nftables.ensure, {}, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
         (
             libvirt.ensure_daemon,

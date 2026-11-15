@@ -86,17 +86,33 @@ def _commands(
     state = State(inventory, Config())  # type: ignore[no-untyped-call]
     connect_all(state)
     firewall = create_autospec(Firewall, instance=True)
+    firewall.template_context = {
+        "table_name": "filter",
+        "input_chain_name": "input_new",
+    }
     add_deploy(
         state,
         libvirt.ensure_daemon,
         libvirt=libvirt_config or {},
         firewall=firewall,
     )
-    firewall.allow_libvirt.assert_called_once_with(
-        bridge_interfaces=(libvirt_config or {})
-        .get("daemon", {})
-        .get("bridge_interfaces", [])
+    firewall.register_fragment.assert_called_once_with(
+        "libvirt",
+        template="libvirt/integrate-with-libvirt.nft.j2",
+        priority=20,
+        context={
+            "bridge_interfaces": tuple(
+                sorted(
+                    set(
+                        (libvirt_config or {})
+                        .get("daemon", {})
+                        .get("bridge_interfaces", [])
+                    )
+                )
+            )
+        },
     )
+    firewall.after_apply.assert_called_once()
     run_ops(state)
     host = inventory.get_host(HOST)
     assert state.results[host].error_ops == 0
@@ -256,11 +272,11 @@ def test_renders_guest_defaults_from_config(monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.mark.parametrize("bridges", [[], ["virbr0", "virbr1"]])
 def test_registers_explicit_bridge_requirements(bridges: list[str]) -> None:
-    """Ignore inventory configuration and delegate all firewall work."""
+    """Ignore inventory configuration and defer firewall application."""
     commands = _commands(
         libvirt_config={"daemon": {"bridge_interfaces": bridges}},
         data={"libvirt": {"daemon": {"bridge_interfaces": ["unused0"]}}},
     )
-    assert not any("systemctl" in command for command in commands)
-    assert not any("/etc/nftables" in command for command in commands)
-    assert not any("restore-nftables" in command for command in commands)
+    assert not any("systemctl restart" in command for command in commands)
+    assert not any("/usr/sbin/nft -f" in command for command in commands)
+    assert any("restore-nftables" in command for command in commands)

@@ -36,18 +36,18 @@ def test_deploys_without_firewall(
 ) -> None:
     """Install packages without registering or applying firewall requirements."""
     with (
-        patch.object(Firewall, "allow_mosh") as allow_mosh,
+        patch.object(Firewall, "register_fragment") as register_fragment,
         patch.object(Firewall, "allow_port") as allow_port,
-        patch.object(Firewall, "allow_libvirt") as allow_libvirt,
+        patch.object(Firewall, "after_apply") as after_apply,
     ):
         add_deploy(
             state, deployment, **kwargs, **({"firewall": None} if explicit_none else {})
         )
         run_ops(state)
 
-    allow_mosh.assert_not_called()
+    register_fragment.assert_not_called()
     allow_port.assert_not_called()
-    allow_libvirt.assert_not_called()
+    after_apply.assert_not_called()
     commands = cast(FakeConnector, host.connector).executed_commands
     assert any(f" install {package}" in command for command in commands)
     assert not any(
@@ -73,7 +73,7 @@ def test_combines_service_requirements_once(
     host: Host,
     tracking: bool,
 ) -> None:
-    """Render provider-owned rules and apply all exceptions only at the end."""
+    """Render deployment-owned rules and apply all exceptions only at the end."""
     uploaded: dict[str, str] = {}
     original = FakeConnector.put_file
 
@@ -110,21 +110,23 @@ def test_combines_service_requirements_once(
         in uploaded["/etc/nftables/include.d/50-syncthing_discovery.nft"]
     )
     if tracking:
+        assert "set recent_ssh_connections4" in rule
         assert (
-            "set recent_ssh_connections4"
-            in uploaded["/etc/nftables/include.d/20-ssh.nft"]
+            "recent_ssh_connections"
+            not in uploaded["/etc/nftables/include.d/20-ssh.nft"]
         )
 
 
-def test_rejects_missing_ssh_tracking(state: State) -> None:
-    """The safety hatch cannot satisfy the recent-SSH requirement."""
+def test_mosh_tracking_is_independent_of_ssh_policy(state: State, host: Host) -> None:
+    """Mosh supplies tracking even when the built-in SSH accept rule is disabled."""
 
     def deploy() -> None:
         with Firewall({"accept_incoming_ssh": False}) as firewall:
             mosh.ensure(firewall=firewall)
 
-    with pytest.raises(ValueError, match="requires SSH source tracking"):
-        add_deploy(state, deploy)
+    add_deploy(state, deploy)
+    run_ops(state)
+    assert state.results[host].error_ops == 0
 
 
 def test_mosh_registration_is_idempotent_and_rejects_conflicts(state: State) -> None:
@@ -132,11 +134,11 @@ def test_mosh_registration_is_idempotent_and_rejects_conflicts(state: State) -> 
 
     def deploy() -> None:
         with Firewall() as firewall:
-            firewall.allow_mosh()
-            firewall.allow_mosh()
+            mosh.ensure(firewall=firewall)
+            mosh.ensure(firewall=firewall)
             with pytest.raises(ValueError, match="conflicting"):
-                firewall.allow_mosh(portrange=(62000, 62010))
+                mosh.ensure(firewall=firewall, portrange=(62000, 62010))
             with pytest.raises(ValueError, match="port"):
-                firewall.allow_mosh(portrange=(10, 1))
+                mosh.ensure(firewall=firewall, portrange=(10, 1))
 
     add_deploy(state, deploy)
