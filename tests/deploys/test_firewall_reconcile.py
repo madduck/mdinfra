@@ -12,7 +12,7 @@ from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.firewall import Firewall
 
-from .test_nftables import _commands, _contents, _state
+from .test_nftables import _commands, _state
 
 
 def test_unchanged_files_still_apply_both_policies() -> None:
@@ -62,41 +62,6 @@ def test_removes_stale_request_before_complete_application() -> None:
     )
     application = commands.index("/usr/sbin/nft -f /etc/nftables/ruleset.nft")
     assert removal < application
-
-
-def test_removes_obsolete_candidate_file() -> None:
-    """Clean up the duplicate left by earlier context deployments."""
-    contents = _contents()
-    contents["/etc/nftables/candidate.nft"] = "# obsolete duplicate\n"
-    state = _state(contents=contents)
-
-    def deploy() -> None:
-        with Firewall():
-            pass
-
-    add_deploy(state, deploy)
-    run_ops(state)
-    commands = _commands(state)
-    assert "rm -f /etc/nftables/candidate.nft" in commands
-    assert commands.index("rm -f /etc/nftables/candidate.nft") < commands.index(
-        "/usr/sbin/nft -f /etc/nftables/ruleset.nft"
-    )
-
-
-def test_removes_obsolete_selector() -> None:
-    """Remove the selector in /etc before starting the updated service."""
-    state = _state(legacy_active=True)
-
-    def deploy() -> None:
-        with Firewall():
-            pass
-
-    add_deploy(state, deploy)
-    run_ops(state)
-    commands = _commands(state)
-    assert commands.index("rm -f /etc/nftables/active.nft") < commands.index(
-        "systemctl restart nftables.service"
-    )
 
 
 def test_policy_selection_uses_atomic_symlinks(tmp_path: Path) -> None:

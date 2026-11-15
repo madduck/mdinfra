@@ -28,7 +28,6 @@ INCLUDE_DIR = "/etc/nftables/include.d"
 def _state(
     found: str = "",
     contents: dict[str, str] | None = None,
-    legacy_active: bool = False,
 ) -> State:
     """Return a connected state for a fake host.
 
@@ -36,7 +35,6 @@ def _state(
         found: The output of the ``find`` command.
         contents: File contents to report for the given paths, so that the
             deployment sees them as already up to date.
-        legacy_active: Whether the obsolete selector exists in ``/etc``.
 
     Returns:
         A connected state whose single fake host answers the commands the
@@ -68,12 +66,6 @@ def _state(
             "user=root group=root mode=lrwxrwxrwx "
             "atime=0 mtime=0 ctime=0 size=25 "
             "'/run/nftables/active.nft' -> '/etc/nftables/ruleset.nft'"
-        )
-    if legacy_active:
-        responses[re.compile(r"stat .* /etc/nftables/active\.nft")] = (
-            "user=root group=root mode=lrwxrwxrwx "
-            "atime=0 mtime=0 ctime=0 size=11 "
-            "'/etc/nftables/active.nft' -> 'ruleset.nft'"
         )
     if found:
         responses[re.compile(rf"stat .*{re.escape(found)}")] = (
@@ -150,17 +142,6 @@ def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
     assert _ran(state, "chmod 660 /etc/nftables/include.d/50-openport_tcp_22.nft")
     assert _ran(state, "systemctl daemon-reload")
     assert _ran(state, "systemctl enable nftables.service")
-
-
-def test_ensure_removes_the_obsolete_selector() -> None:
-    """Remove the old configuration symlink after selecting the runtime policy."""
-    state = _state(legacy_active=True)
-    add_deploy(state, nftables.ensure)
-    run_ops(state)
-    commands = _commands(state)
-    assert commands.index(
-        "ln -s /etc/nftables/ruleset.nft /run/nftables/active.nft"
-    ) < commands.index("rm -f /etc/nftables/active.nft")
 
 
 def test_ensure_installs_proto41_when_configured() -> None:

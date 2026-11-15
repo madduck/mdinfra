@@ -105,18 +105,6 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
         _sudo=True,
     )
     changed = changed or selected.will_change
-    files.link(
-        name="Remove the obsolete firewall selector",
-        path=f"{NFTABLES_DIR}/active.nft",
-        present=False,
-        _sudo=True,
-    )
-    files.file(
-        name="Remove the obsolete firewall candidate",
-        path=f"{NFTABLES_DIR}/candidate.nft",
-        present=False,
-        _sudo=True,
-    )
     systemd_ops.service(
         name="Manage the nftables service",
         service=_SERVICE,

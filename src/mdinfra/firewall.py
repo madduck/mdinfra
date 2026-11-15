@@ -257,12 +257,6 @@ class Firewall:
             ],
             _sudo=True,
         )
-        files.link(
-            name="Remove the obsolete firewall selector",
-            path=f"{NFTABLES_DIR}/active.nft",
-            present=False,
-            _sudo=True,
-        )
         systemd.daemon_reload(
             name="Load the firewall unit", _if=any_changed(unit), _sudo=True
         )
@@ -272,12 +266,6 @@ class Firewall:
             running=True,
             restarted=True,
             enabled=self._config.boot_enabled,
-            _sudo=True,
-        )
-        files.file(
-            name="Remove the obsolete firewall candidate",
-            path=f"{NFTABLES_DIR}/candidate.nft",
-            present=False,
             _sudo=True,
         )
 

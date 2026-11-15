@@ -259,12 +259,11 @@ rule directories load. The scaffold is not expanded again. The baseline's
 management and outgoing defaults follow the extension chains, so they do not
 bypass SSH source tracking or explicit service rules.
 
-The systemd unit loads `/run/nftables/active.nft`. This runtime symlink points to
-`/etc/nftables/baseline.nft` on context entry. The complete policy is validated
-and applied before the symlink switches atomically to `/etc/nftables/ruleset.nft`.
-Both policies replace the managed tables in one nftables transaction.
-The deployments remove the obsolete `/etc/nftables/active.nft` symlink and
-`candidate.nft` file from earlier deployments.
+The systemd unit loads `/run/nftables/active.nft`. This runtime symlink points
+to `/etc/nftables/baseline.nft` on context entry. The complete policy is
+validated and applied before the symlink switches atomically to
+`/etc/nftables/ruleset.nft`. Both policies replace the managed tables in one
+nftables transaction.
 
 The systemd unit creates `/run/nftables` and preserves the selector across
 service stops and restarts. A reboot clears this runtime directory. When the
@@ -419,10 +418,6 @@ IPv4 and IPv6. Omit `firewall` or pass `None` to install Syncthing without
 registering firewall requirements. It does not manage a Syncthing service.
 
 The firewall provider renders these requests with its standard port template.
-The old Syncthing-specific rule template and firewall naming arguments are
-removed. The context removes the obsolete `50-syncthing.nft` include and writes
-rules for the current requests instead. Removing the deploy from the complete
-host declaration also removes its managed access.
 
 ### libvirt daemon
 
