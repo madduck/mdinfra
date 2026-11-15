@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -12,8 +13,58 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
-from mdinfra.deploys import mosh, syncthing
+from mdinfra.deploys import libvirt, mosh, syncthing
 from mdinfra.firewall import Firewall
+
+
+@pytest.mark.parametrize("explicit_none", [False, True])
+@pytest.mark.parametrize(
+    ("deployment", "kwargs", "package"),
+    [
+        (mosh.ensure, {}, "mosh"),
+        (syncthing.ensure, {}, "syncthing"),
+        (libvirt.ensure_daemon, {"libvirt": {}}, "libvirt-daemon"),
+    ],
+)
+def test_deploys_without_firewall(
+    state: State,
+    host: Host,
+    deployment: Callable[..., Any],
+    kwargs: dict[str, Any],
+    package: str,
+    explicit_none: bool,
+) -> None:
+    """Install packages without registering or applying firewall requirements."""
+    with (
+        patch.object(Firewall, "allow_mosh") as allow_mosh,
+        patch.object(Firewall, "allow_port") as allow_port,
+        patch.object(Firewall, "allow_libvirt") as allow_libvirt,
+    ):
+        add_deploy(
+            state, deployment, **kwargs, **({"firewall": None} if explicit_none else {})
+        )
+        run_ops(state)
+
+    allow_mosh.assert_not_called()
+    allow_port.assert_not_called()
+    allow_libvirt.assert_not_called()
+    commands = cast(FakeConnector, host.connector).executed_commands
+    assert any(f" install {package}" in command for command in commands)
+    assert not any(
+        path in command
+        for command in commands
+        for path in (
+            "/etc/nftables",
+            "/usr/sbin/nft",
+            "integration-with-nft",
+            "restore-nftables",
+        )
+    )
+    if package == "libvirt-daemon":
+        assert any('firewall_backend = "nftables"' in command for command in commands)
+        assert any("libvirt-hook.sh" in command for command in commands)
+        assert any("libvirt-guests.local" in command for command in commands)
+    assert state.results[host].error_ops == 0
 
 
 @pytest.mark.parametrize("tracking", [False, True])

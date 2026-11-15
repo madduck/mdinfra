@@ -1,4 +1,4 @@
-"""Install Mosh and register its network requirements."""
+"""Install Mosh and optionally register its network requirements."""
 
 from __future__ import annotations
 
@@ -13,19 +13,21 @@ if TYPE_CHECKING:
 
 @deploy()
 def ensure(
-    firewall: Firewall,
+    firewall: Firewall | None = None,
     require_ssh_connection: bool = True,
     portrange: tuple[int, int] = (60000, 61000),
 ) -> None:
-    """Install Mosh and request its UDP range from the firewall context.
+    """Install Mosh and optionally request its UDP range from a firewall context.
 
     Args:
         firewall: Open firewall context that collects the host's requirements.
+            If omitted or None, skip firewall registration.
         require_ssh_connection: Accept only sources recently recorded by SSH.
         portrange: Inclusive lower and upper UDP ports. Use matching ports
             when starting Mosh sessions. This does not configure the server.
     """
-    firewall.allow_mosh(
-        portrange=portrange, require_ssh_connection=require_ssh_connection
-    )
+    if firewall is not None:
+        firewall.allow_mosh(
+            portrange=portrange, require_ssh_connection=require_ssh_connection
+        )
     apt.packages(name="Install mosh", packages="mosh", _sudo=True)

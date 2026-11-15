@@ -336,8 +336,10 @@ nftables.ensure(
 
 ### Mosh
 
-The `mdinfra.deploys.mosh` module installs Mosh and registers its UDP range with
-an open firewall context. It does not write or apply firewall configuration.
+The `mdinfra.deploys.mosh` module installs Mosh. If you pass an open firewall
+context, it registers its UDP range. It does not write or apply firewall
+configuration. Omit `firewall` or pass `None` to install Mosh without registering
+firewall requirements.
 
 ```python
 from mdinfra.deploys import mosh, syncthing
@@ -364,10 +366,11 @@ The provider supplies the table, chain, range, and source restriction.
 
 ### Syncthing
 
-The `mdinfra.deploys.syncthing` module installs Syncthing and registers TCP port
-22000 for synchronisation and UDP port 21027 for local discovery. It does not
-manage a Syncthing service. Pass `firewall=firewall` inside the context, as shown
-above. Both ports apply to IPv4 and IPv6.
+The `mdinfra.deploys.syncthing` module installs Syncthing. If you pass
+`firewall=firewall` inside an open context, it registers TCP port 22000 for
+synchronisation and UDP port 21027 for local discovery. Both ports apply to
+IPv4 and IPv6. Omit `firewall` or pass `None` to install Syncthing without
+registering firewall requirements. It does not manage a Syncthing service.
 
 The firewall provider renders these requests with its standard port template.
 The old Syncthing-specific rule template and firewall naming arguments are
@@ -398,8 +401,11 @@ read host data or import the nftables configuration model. Move settings from
 `libvirt.libvirt-guests.defaults`.
 
 The deployment installs the generic hook dispatcher and guest defaults from
-`src/mdinfra/templates/libvirt`. It registers guest-bridge requirements with the
-firewall context. It does not receive table or chain names.
+`src/mdinfra/templates/libvirt`. If you pass an open firewall context, it
+registers guest-bridge requirements. Omit `firewall` or pass `None` to skip this
+registration and the provider-owned rules, hooks, and restoration units.
+Package installation, backend selection, the generic dispatcher, and guest
+defaults stay unchanged. The deployment does not receive table or chain names.
 
 The firewall provider owns five templates under
 `src/mdinfra/templates/nftables/libvirt`:

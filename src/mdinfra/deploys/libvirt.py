@@ -1,4 +1,4 @@
-"""Install libvirt's network daemons and register guest-bridge requirements."""
+"""Install libvirt's network daemons with optional host-firewall integration."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ _HOOK_DIR = "/etc/libvirt/hooks"
 
 
 @deploy()
-def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall) -> None:
-    """Install libvirt and register its guest-bridge access requirements.
+def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> None:
+    """Install libvirt and optionally register its guest-bridge access requirements.
 
     Install the network and nwfilter drivers and select their nftables backend.
     The firewall context owns host-firewall rules, runtime membership hooks, and
@@ -34,10 +34,12 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall) -> None:
         libvirt: Explicit configuration with ``daemon`` and ``libvirt-guests``
             sections. ``daemon.bridge_interfaces`` supplies the initial bridges.
         firewall: Open firewall context that collects the host's requirements.
+            If omitted or None, skip firewall registration.
     """
-    firewall.allow_libvirt(
-        bridge_interfaces=libvirt.get("daemon", {}).get("bridge_interfaces", [])
-    )
+    if firewall is not None:
+        firewall.allow_libvirt(
+            bridge_interfaces=libvirt.get("daemon", {}).get("bridge_interfaces", [])
+        )
     apt.packages(
         name="Install libvirt daemon and network drivers",
         packages=[
