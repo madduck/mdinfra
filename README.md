@@ -230,6 +230,8 @@ Fragments can extend the scaffold's `input_pre`, `input_new`, `forward_pre`,
 connection-state handling. The `_new` chains handle new connections.
 Deployments own their templates, helper scripts, and service units. The firewall
 collects their fragments without knowing which services use them.
+The read-only `firewall.enforce_entire_ruleset` property tells deployments whether
+policy application flushes tables owned by other tools.
 
 Use `firewall.after_apply("application/restore", restore)` to register a callback
 that schedules Pyinfra operations after the complete policy applies.
@@ -514,15 +516,25 @@ plan removes its rule.
 
 The systemd drop-in orders nftables before `libvirtd.service` and starts
 `libvirt-nftables-restore.service` after nftables starts. The restoration
-service also restarts when nftables restarts. It waits until nftables and
-any scheduled libvirt daemon starts finish before it queries active networks.
-This separate service avoids waiting for libvirt from within nftables startup.
+service also restarts when nftables restarts. `ReloadPropagatedFrom=` forwards
+nftables reloads to the restoration service. Its `After=` ordering makes recovery
+run after the firewall loads. This separate service avoids waiting for libvirt
+from within nftables startup.
+
+If `nftables.enforce_entire_ruleset` is `true`, the restoration service requires
+`libvirtd.service` and runs `systemctl reload libvirtd.service` before bridge
+restoration. It does this on both start and reload. The post-apply callback
+restarts the same restoration service after the complete policy applies.
+If the setting is `false`, recovery only restores bridge membership.
+The libvirt deployment owns this automation. The firewall unit does not refer
+to libvirt, and the firewall context only exposes the full-flush setting.
 
 The restoration script connects to `network:///system` with `virsh` and reads
 live XML for each active network. It calls only `integration-with-nft` with
 `started begin -`, not the dispatcher or other network hooks. The script does
-not restart libvirt or its networks. Restoration runs after nftables starts,
-so guest traffic can be interrupted until the set is restored.
+not reload or restart libvirt or its networks. The restoration service owns
+the conditional daemon reload, not the script. Guest traffic can be interrupted
+between the firewall load and recovery.
 
 The initial interface set is empty. Set `libvirt.daemon.bridge_interfaces` to
 include bridges immediately when the firewall rules load:
@@ -539,13 +551,20 @@ hosts = [
 The context explicitly starts or restarts bridge restoration after successful
 application of the complete policy. Other direct loads with `nft -f` do not
 trigger it. After such a load, run
-`systemctl restart libvirt-nftables-restore.service` to restore active bridges.
-A failed query marks the restoration service as failed. The existing network
-helper logs nft failures without blocking libvirt.
-This restores only `libvirt_ifaces`, not libvirt’s own firewall tables.
+`systemctl restart libvirt-nftables-restore.service` to run recovery.
+A failed daemon reload or query marks the restoration service as failed.
+The existing network helper logs nft failures without blocking libvirt.
+Running `/usr/local/sbin/restore-nftables` alone restores only `libvirt_ifaces`,
+not libvirt’s own firewall tables.
+
+The daemon reload requests rule reconstruction without restarting guest networks.
+Some libvirt versions cache global firewall chains and still need a daemon
+restart to recreate fully flushed tables. This automation requests a reload,
+not a restart. Use `enforce_entire_ruleset = False` to preserve libvirt’s tables
+if the target version cannot rebuild them on reload.
 
 The libvirt deployment reloads systemd when either integration unit changes.
-It registers a post-apply callback to restore active bridge membership.
+It registers a post-apply callback to run the same recovery after policy application.
 The deployment does not restart libvirt or its networks. Existing daemons can
 need a maintenance restart to activate the selected backend and discover new hooks.
 The baseline temporarily blocks new forwarded connections. The final policy

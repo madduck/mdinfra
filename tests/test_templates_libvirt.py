@@ -243,21 +243,38 @@ def test_dispatcher_without_parts_directory(tmp_path: Path) -> None:
     assert "nothing to do" in result.stderr
 
 
-def test_restoration_runs_after_nftables_without_blocking_it() -> None:
-    """Restart the restoration service with nftables, after both daemons start."""
+@pytest.mark.parametrize("enforce_entire_ruleset", [False, True])
+def test_restoration_runs_after_nftables_without_blocking_it(
+    enforce_entire_ruleset: bool,
+) -> None:
+    """Restore after nftables starts, restarts, or reloads, outside its start job."""
     drop_in = template_env.get_template("libvirt/run-before-libvirtd.conf.j2").render()
     unit = template_env.get_template(
         "libvirt/libvirt-nftables-restore.service.j2"
-    ).render()
+    ).render(enforce_entire_ruleset=enforce_entire_ruleset)
     assert "Before=libvirtd.service" in drop_in
     assert "Wants=libvirt-nftables-restore.service" in drop_in
     assert "ExecStartPost" not in drop_in
     assert "Requires=nftables.service" in unit
     assert "After=nftables.service libvirtd.service virtnetworkd.service" in unit
     assert "PartOf=nftables.service" in unit
+    assert "ReloadPropagatedFrom=nftables.service" in unit
     assert "Type=oneshot" in unit
     assert "RemainAfterExit=yes" in unit
     assert "ExecStart=/usr/local/sbin/restore-nftables" in unit
+    assert "ExecReload=/usr/local/sbin/restore-nftables" in unit
+    assert ("Requires=libvirtd.service" in unit) is enforce_entire_ruleset
+    assert (
+        "ExecStartPre=/bin/systemctl reload libvirtd.service" in unit
+    ) is enforce_entire_ruleset
+    assert (
+        "ExecReload=/bin/systemctl reload libvirtd.service" in unit
+    ) is enforce_entire_ruleset
+    if enforce_entire_ruleset:
+        assert unit.index("ExecStartPre=") < unit.index("ExecStart=")
+        assert unit.index(
+            "ExecReload=/bin/systemctl reload libvirtd.service"
+        ) < unit.index("ExecReload=/usr/local/sbin/restore-nftables")
 
 
 @pytest.mark.parametrize("networks", [[], ["a network", r"back\slash"]])

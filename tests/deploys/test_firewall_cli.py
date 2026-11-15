@@ -8,7 +8,10 @@ import pytest
 
 
 @pytest.mark.parametrize("dry", [False, True])
-def test_cli_orders_heterogeneous_hosts(tmp_path: Path, dry: bool) -> None:
+@pytest.mark.parametrize("enforce_entire_ruleset", [False, True])
+def test_cli_orders_heterogeneous_hosts(
+    tmp_path: Path, dry: bool, enforce_entire_ruleset: bool
+) -> None:
     """Keep both policy boundaries ordered with host-specific service lists."""
     inventory = tmp_path / "inventory.py"
     inventory.write_text(
@@ -21,7 +24,8 @@ def test_cli_orders_heterogeneous_hosts(tmp_path: Path, dry: bool) -> None:
         "from pyinfra import host\n"
         "from mdinfra.firewall import Firewall\n"
         "from mdinfra.deploys import mosh, syncthing, libvirt\n"
-        "with Firewall() as firewall:\n"
+        f"with Firewall({{'enforce_entire_ruleset': {enforce_entire_ruleset}}})"
+        " as firewall:\n"
         '    if host.name.endswith("one"):\n'
         "        syncthing.ensure(firewall=firewall)\n"
         "    else:\n"
@@ -46,4 +50,7 @@ def test_cli_orders_heterogeneous_hosts(tmp_path: Path, dry: bool) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Apply the baseline firewall" in result.stderr
     assert "Validate, apply, and select the complete firewall" in result.stderr
-    assert "Restore active libvirt bridges" in result.stderr
+    assert "Restore the libvirt firewall integration" in result.stderr
+    assert result.stderr.index(
+        "Validate, apply, and select the complete firewall"
+    ) < result.stderr.index("Restore the libvirt firewall integration")

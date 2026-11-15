@@ -135,6 +135,11 @@ class Firewall:
         )
 
     @property
+    def enforce_entire_ruleset(self) -> bool:
+        """Return whether policy application flushes tables owned by other tools."""
+        return self._config.enforce_entire_ruleset
+
+    @property
     def template_context(self) -> dict[str, str]:
         """Return the shared table and incoming extension-chain names.
 

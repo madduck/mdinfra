@@ -27,7 +27,10 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     Install the network and nwfilter drivers and select their nftables backend.
     This deployment owns host-firewall rules, runtime membership hooks, and
     bridge restoration. The firewall context applies the rules and schedules
-    restoration after successful application. Libvirt services are not restarted.
+    restoration after successful application. When the firewall enforces the
+    entire ruleset, the restoration service reloads ``libvirtd.service`` before
+    restoring bridge membership. It also runs after nftables starts, restarts,
+    or reloads. Libvirt services and guest networks are not restarted.
 
     Link ``/etc/libvirt/hooks/network`` to the generic dispatcher. Fail rather
     than replace an existing non-link. The dispatcher runs network hook helpers.
@@ -131,6 +134,7 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
             )
         integration_context = {
             **firewall.template_context,
+            "enforce_entire_ruleset": firewall.enforce_entire_ruleset,
             "shell_quote": quote,
             "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
         }
@@ -172,9 +176,9 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
 
 
 def _restore_bridges() -> None:
-    """Schedule bridge restoration after the firewall replaces its sets."""
+    """Schedule libvirt firewall recovery after successful policy application."""
     systemd.service(
-        name="Restore active libvirt bridges after firewall replacement",
+        name="Restore the libvirt firewall integration after policy application",
         service="libvirt-nftables-restore.service",
         running=True,
         restarted=True,

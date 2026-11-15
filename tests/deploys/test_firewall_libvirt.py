@@ -18,10 +18,12 @@ from mdinfra.firewall import Firewall
 
 
 @pytest.mark.parametrize("bridges", [[], ["virbr0", "virbr1"]])
+@pytest.mark.parametrize("enforce_entire_ruleset", [False, True])
 def test_deploy_installs_integration_and_restores_after_final_apply(
     state: State,
     host: Host,
     bridges: list[str],
+    enforce_entire_ruleset: bool,
 ) -> None:
     """Use one provider table name and restore active bridges after replacement."""
     uploaded: dict[str, str] = {}
@@ -34,7 +36,9 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
         return original(self, filename, remote_filename, **kwargs)
 
     def deploy() -> None:
-        with Firewall({"table_name": "firewall"}) as firewall:
+        with Firewall(
+            {"table_name": "firewall", "enforce_entire_ruleset": enforce_entire_ruleset}
+        ) as firewall:
             libvirt.ensure_daemon(
                 libvirt={"daemon": {"bridge_interfaces": bridges}}, firewall=firewall
             )
@@ -53,6 +57,13 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
         "TABLE=firewall\n"
         in uploaded["/etc/libvirt/hooks/network.d/integration-with-nft"]
     )
+    unit = uploaded["/etc/systemd/system/libvirt-nftables-restore.service"]
+    assert "ReloadPropagatedFrom=nftables.service" in unit
+    assert "ExecReload=/usr/local/sbin/restore-nftables" in unit
+    assert ("reload libvirtd.service" in unit) is enforce_entire_ruleset
+    assert ("Requires=libvirtd.service" in unit) is enforce_entire_ruleset
+    # The firewall unit stays independent of the installed integrations.
+    assert "libvirt" not in uploaded["/etc/systemd/system/nftables.service"]
     commands = cast(FakeConnector, host.connector).executed_commands
     final = next(
         i
@@ -96,8 +107,9 @@ def test_conflicting_libvirt_requests_fail(state: State) -> None:
     add_deploy(state, deploy)
 
 
+@pytest.mark.parametrize("enforce_entire_ruleset", [False, True])
 def test_ignored_service_error_does_not_restore_bridges(
-    state: State, host: Host
+    state: State, host: Host, enforce_entire_ruleset: bool
 ) -> None:
     """Do not invoke restoration when the complete policy was not applied."""
     original = FakeConnector.run_shell_command
@@ -107,7 +119,7 @@ def test_ignored_service_error_does_not_restore_bridges(
         return (False if str(command) == "failed-service" else success), output
 
     def deploy() -> None:
-        with Firewall() as firewall:
+        with Firewall({"enforce_entire_ruleset": enforce_entire_ruleset}) as firewall:
             libvirt.ensure_daemon(libvirt={}, firewall=firewall)
             server.shell(commands="failed-service", _ignore_errors=True)
 

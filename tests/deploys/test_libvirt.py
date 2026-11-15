@@ -86,6 +86,7 @@ def _commands(
     state = State(inventory, Config())  # type: ignore[no-untyped-call]
     connect_all(state)
     firewall = create_autospec(Firewall, instance=True)
+    firewall.enforce_entire_ruleset = False
     firewall.template_context = {
         "table_name": "filter",
         "input_chain_name": "input_new",

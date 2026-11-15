@@ -1,10 +1,20 @@
 [Unit]
 Description=Restore libvirt bridges in the host firewall
 Requires=nftables.service
+{% if enforce_entire_ruleset %}
+Requires=libvirtd.service
+{% endif %}
 After=nftables.service libvirtd.service virtnetworkd.service
 PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+{% if enforce_entire_ruleset %}
+# Run outside nftables startup to avoid waiting on a daemon ordered after it.
+ExecStartPre=/bin/systemctl reload libvirtd.service
+ExecReload=/bin/systemctl reload libvirtd.service
+{% endif %}
 ExecStart=/usr/local/sbin/restore-nftables
+ExecReload=/usr/local/sbin/restore-nftables
