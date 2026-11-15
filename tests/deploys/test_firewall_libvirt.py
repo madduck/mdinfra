@@ -54,7 +54,7 @@ def test_provider_installs_integration_and_restores_after_final_apply(
     final = next(
         i
         for i, cmd in enumerate(commands)
-        if "/usr/sbin/nft -f /etc/nftables/candidate.nft" in cmd
+        if "/usr/sbin/nft -f /etc/nftables/ruleset.nft" in cmd
     )
     restore = next(
         i

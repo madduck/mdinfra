@@ -7,9 +7,16 @@ from tests import template_env
 
 
 def _ruleset(**data: object) -> str:
-    """Render the ruleset scaffold for the given host data."""
+    """Expand the native baseline include for structural policy assertions."""
     config = NftablesConfig.from_host_data(data)
-    return template_env.get_template("nftables/ruleset.j2").render(config=config)
+    baseline = template_env.get_template("nftables/baseline.j2").render(
+        config=config.baseline
+    )
+    return (
+        template_env.get_template("nftables/ruleset.j2")
+        .render(config=config)
+        .replace('include "/etc/nftables/baseline.nft"', baseline)
+    )
 
 
 def test_ruleset_has_the_three_filter_hooks() -> None:
@@ -44,7 +51,7 @@ def test_ruleset_excludes_unwalled_interfaces() -> None:
     """The unwalled interfaces are bypassed in each hook."""
     rendered = _ruleset(unwalled_ifaces=["lo", "eth0"])
 
-    assert "elements = { lo,eth0 }" in rendered
+    assert "add element inet filter local_ifaces { lo,eth0 }" in rendered
     assert (
         'iifname @local_ifaces accept comment "Interface excluded from filtering"'
         in rendered
@@ -95,15 +102,17 @@ def test_ruleset_includes_the_rule_directories() -> None:
     assert 'include "/etc/nftables/include.d/*.nft"' in rendered
 
 
-def test_ruleset_output_new_accepts_by_default() -> None:
-    """Outgoing traffic is accepted by default."""
-    assert "chain output_new {\n        accept\n    }" in _ruleset()
+def test_ruleset_output_fallback_accepts_by_default() -> None:
+    """Outgoing traffic falls back to acceptance after extension rules."""
+    assert "chain output_policy {\n        accept\n    }" in _ruleset()
 
 
-def test_ruleset_output_new_empty_when_output_filtered() -> None:
-    """Filtering output leaves the outgoing chain empty."""
-    assert "chain output_new {\n        accept\n    }" not in _ruleset(
-        accept_output=False
+def test_ruleset_clears_output_fallback_when_output_filtered() -> None:
+    """Filtering output removes the baseline's outgoing fallback."""
+    rendered = _ruleset(accept_output=False)
+    assert "flush chain inet filter output_policy" in rendered
+    assert rendered.index("chain output_policy {") < rendered.index(
+        "flush chain inet filter output_policy"
     )
 
 
@@ -176,8 +185,8 @@ def test_service_loads_before_network() -> None:
 
     assert "Before=network-pre.target shutdown.target" in rendered
     assert rendered.count("ExecStart=") == 1
-    assert "ExecStart=/usr/sbin/nft -f /etc/nftables/ruleset.nft" in rendered
-    assert "ExecReload=/usr/sbin/nft -f /etc/nftables/ruleset.nft" in rendered
+    assert "ExecStart=/usr/sbin/nft -f /etc/nftables/active.nft" in rendered
+    assert "ExecReload=/usr/sbin/nft -f /etc/nftables/active.nft" in rendered
     assert "ExecStop=" not in rendered
     ruleset = _ruleset()
     assert ruleset.index("delete table inet filter") < ruleset.index(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 from gettext import gettext as _
 from types import TracebackType
 from typing import Any, Literal
@@ -34,6 +33,8 @@ class Firewall:
     passed explicitly, not read from inventory data. The context owns every
     ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
     only with the complete policy. Both policy boundaries always execute.
+    The complete policy includes the baseline at load time. ``active.nft``
+    selects the baseline for boot until the complete policy applies successfully.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -180,12 +181,7 @@ class Firewall:
             raise RuntimeError(_("The firewall context belongs to another host"))
 
     def _baseline(self) -> None:
-        config = replace(
-            self._config,
-            unwalled_ifaces=("lo",),
-            accept_all_icmp=False,
-            accept_output=True,
-        )
+        config = self._config.baseline
         apt.packages(name="Install nftables", packages="nftables", _sudo=True)
         for path in (NFTABLES_DIR, f"{NFTABLES_DIR}/local.d", INCLUDE_DIR):
             files.directory(
@@ -213,10 +209,10 @@ class Firewall:
             )
         )
         server.shell(
-            name="Validate and persist the baseline firewall",
+            name="Validate and select the baseline firewall",
             commands=[
                 f"/usr/sbin/nft --check -f {NFTABLES_DIR}/baseline.nft",
-                _persist(f"{NFTABLES_DIR}/baseline.nft"),
+                _select_policy("baseline"),
             ],
             _sudo=True,
         )
@@ -229,6 +225,12 @@ class Firewall:
             running=True,
             restarted=True,
             enabled=self._config.boot_enabled,
+            _sudo=True,
+        )
+        files.file(
+            name="Remove the obsolete firewall candidate",
+            path=f"{NFTABLES_DIR}/candidate.nft",
+            present=False,
             _sudo=True,
         )
 
@@ -256,10 +258,8 @@ class Firewall:
         paths: set[str] = set()
         units: list[OperationMeta] = []
         for managed in planned:
-            if managed.path == SERVICE_FILE:
+            if managed.path in (SERVICE_FILE, f"{NFTABLES_DIR}/baseline.nft"):
                 continue
-            if managed.path == f"{NFTABLES_DIR}/ruleset.nft":
-                managed = replace(managed, path=f"{NFTABLES_DIR}/candidate.nft")
             paths.add(managed.path)
             result = _write(managed)
             if managed.path.endswith((".service", "/run-before-libvirtd.conf")):
@@ -280,9 +280,9 @@ class Firewall:
         applied = server.shell(
             name="Validate, apply, and persist the complete firewall",
             commands=[
-                f"/usr/sbin/nft --check -f {NFTABLES_DIR}/candidate.nft",
-                f"/usr/sbin/nft -f {NFTABLES_DIR}/candidate.nft",
-                _persist(f"{NFTABLES_DIR}/candidate.nft"),
+                f"/usr/sbin/nft --check -f {NFTABLES_DIR}/ruleset.nft",
+                f"/usr/sbin/nft -f {NFTABLES_DIR}/ruleset.nft",
+                _select_policy("ruleset"),
             ],
             _if=successful,
             _sudo=True,
@@ -306,10 +306,7 @@ def _port_range(port: int | tuple[int, int]) -> tuple[int, int]:
     return lower, upper
 
 
-def _persist(source: str) -> str:
-    """Return a command that replaces the boot policy without truncating it."""
-    target = f"{NFTABLES_DIR}/ruleset.nft"
-    return (
-        f"install -o root -g adm -m 660 {source} {target}.next"
-        f" && mv -f {target}.next {target}"
-    )
+def _select_policy(policy: Literal["baseline", "ruleset"]) -> str:
+    """Return a command that atomically selects the boot policy symlink."""
+    target = f"{NFTABLES_DIR}/active.nft"
+    return f"ln -sfn {policy}.nft {target}.next && mv -f {target}.next {target}"

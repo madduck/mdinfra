@@ -1,129 +1,22 @@
-{#
-    The nftables filter scaffold.
-
-    It defines one table with three filter hooks (input, output, forward).
-    Each hook first runs its ``_pre`` chain, then bypasses unwalled
-    interfaces, then applies the ICMP policy, then dispatches on connection
-    tracking state. Anything left falls through to the drop (or reject)
-    policy.
-
-    The generated rules and the built-in rules are installed separately into
-    ``include.d``; they attach to the ``_pre``, ``_new``, and ``_related``
-    chains declared here.
-
-    Context:
-        config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
-#}
-{% extends "nftables/base.j2" %}
+{# Extend the baseline at load time, without expanding its scaffold again. #}
 {% import "nftables/_macros.j2" as nft %}
-{% set table_family = "inet" %}
-{% set table_name = config.table_name %}
-{% set hooks = ["input", "output", "forward"] %}
-
-{% block header %}
-{% include "nftables/flush.j2" %}
-{% endblock %}
-
-{% block sets %}
-    set local_ifaces {
-        type ifname
-        elements = { {{ config.unwalled_ifaces | join(",") }} }
-    }
-{% endblock %}
-
-{% block chains %}
-{% for hook in hooks %}
-{% set in_iface = "iifname @local_ifaces " if hook in ["input", "forward"] else "" %}
-{% set out_iface = "oifname @local_ifaces " if hook in ["output", "forward"] else "" %}
-    chain {{ hook }} {
-        type filter hook {{ hook }} priority {{ config.chain_priority }}; policy drop;
-        jump {{ hook }}_pre
-        {{ in_iface }}{{ out_iface }}accept comment "Interface excluded from filtering"
-        jump icmp_policy
-        ct state vmap {
-            invalid    : jump invalid_policy,
-            established: accept,
-            related    : jump {{ hook }}_related,
-            new        : jump {{ hook }}_new
-        }
-        goto drop_policy
-    }
-    chain {{ hook }}_pre {}
-    chain {{ hook }}_new {}
-    chain {{ hook }}_related {}
-
-{% endfor %}
-    chain icmp_policy {
+include "/etc/nftables/baseline.nft"
+{% if config.unwalled_ifaces != ("lo",) %}
+flush set inet {{ config.table_name }} local_ifaces
+{% if config.unwalled_ifaces %}
+add element inet {{ config.table_name }} local_ifaces { {{ config.unwalled_ifaces | join(",") }} }
+{% endif %}
+{% endif %}
+{% if not config.accept_output %}
+flush chain inet {{ config.table_name }} output_policy
+{% endif %}
 {% if config.accept_all_icmp %}
-        icmp type echo-request meter pings { ip saddr timeout 60s limit rate over 2/second burst 2 packets } drop
-        icmpv6 type echo-request meter pings6 { ip6 saddr timeout 60s limit rate over 2/second burst 2 packets } drop
-        meta l4proto icmp counter accept
-        meta l4proto icmpv6 counter accept
-{% else %}
-        icmpv6 type {
-            nd-neighbor-solicit,
-            nd-router-advert,
-            nd-neighbor-advert
-        } counter accept
-{% if config.answer_icmp_echo %}
-        icmp type echo-request meter pings { ip saddr timeout 60s limit rate 2/second burst 2 packets } accept
-        icmpv6 type echo-request meter pings6 { ip6 saddr timeout 60s limit rate 2/second burst 2 packets } accept
-{% endif %}
-{% endif %}
+flush chain inet {{ config.table_name }} icmp_policy
+table inet {{ config.table_name }} {
+    chain icmp_policy {
+{{ nft.icmp_policy(config, "_all") | indent(8, true) }}
     }
-
-    {{ nft.log_limit_set("invalid_log_limit4", "ipv4_addr", "3h") }}
-    {{ nft.log_limit_set("invalid_log_limit6", "ipv6_addr", "3h") }}
-
-    chain invalid_policy {
-        {{ nft.log_limit("ip", "invalid_log_limit4", "1/hour burst 5 packets", "[invalid] ") }}
-        {{ nft.log_limit("ip6", "invalid_log_limit6", "1/hour burst 5 packets", "[invalid] ") }}
-{% if config.reject_instead_of_drop %}
-        counter reject comment "Be a little more friendly than drop"
-{% else %}
-        counter drop
+}
 {% endif %}
-    }
-
-    {{ nft.log_limit_set("drop_log_limit4", "ipv4_addr", "3h") }}
-    {{ nft.log_limit_set("drop_log_limit6", "ipv6_addr", "3h") }}
-
-    chain drop_policy {
-        {{ nft.log_limit("ip", "drop_log_limit4", "1/minute burst 5 packets", "[" ~ config.drop_verdict ~ "] ") }}
-        {{ nft.log_limit("ip6", "drop_log_limit6", "1/minute burst 5 packets", "[" ~ config.drop_verdict ~ "] ") }}
-{% if config.reject_instead_of_drop %}
-        counter reject comment "Be a little more friendly than drop"
-{% else %}
-        counter drop
-{% endif %}
-    }
-{% endblock %}
-
-{% block includes %}
-{% block rule_includes %}
 include "/etc/nftables/local.d/*.nft"
 include "/etc/nftables/include.d/*.nft"
-{% endblock %}
-
-table {{ table_family }} {{ table_name }} {
-{% if config.safety_22_hatch %}
-    chain input_new {
-        tcp dport 22 counter accept comment "Management safety hatch"
-    }
-{% endif %}
-{% if config.accept_output %}
-    chain output_new {
-        accept
-    }
-{% endif %}
-{% for hook in hooks %}
-    chain {{ hook }}_related {
-{% if not config.accept_all_icmp %}
-        meta l4proto icmp counter accept
-        meta l4proto icmpv6 counter accept
-{% endif %}
-        counter accept
-    }
-{% endfor %}
-}
-{% endblock %}

@@ -61,6 +61,12 @@ def _state(
             f"user=root group={group} mode={mode} "
             f"atime=0 mtime=0 ctime=0 size={len(content.encode())} '{path}'"
         )
+    if contents:
+        responses[re.compile(r"stat .* /etc/nftables/active\.nft")] = (
+            "user=root group=root mode=lrwxrwxrwx "
+            "atime=0 mtime=0 ctime=0 size=11 "
+            "'/etc/nftables/active.nft' -> 'ruleset.nft'"
+        )
     if found:
         responses[re.compile(rf"stat .*{re.escape(found)}")] = (
             f"user=root group=adm mode=-rw-r--r-- "
@@ -127,7 +133,9 @@ def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
     add_deploy(state, nftables.ensure, nftables={"openports": ["22/tcp SSH"]})
     run_ops(state)
 
+    assert _ran(state, "chmod 660 /etc/nftables/baseline.nft")
     assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")
+    assert _ran(state, "ln -s ruleset.nft /etc/nftables/active.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/00-accounting.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/20-ssh.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/50-openport_tcp_22.nft")

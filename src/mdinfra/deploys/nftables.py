@@ -45,9 +45,10 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
     """Configure the host firewall with nftables.
 
     The deployment installs the ``nftables`` package, writes the ruleset
-    scaffold and the generated rules, and installs and starts a systemd unit
-    that loads the ruleset before the network comes up. It preserves unmanaged
-    files in ``include.d`` unless ``nftables.enforce_include_dir`` is set.
+    baseline scaffold, include wrapper, and generated rules. It selects the
+    complete policy through ``active.nft`` and installs and starts a systemd
+    unit that loads the selected policy before the network comes up. It preserves
+    unmanaged files in ``include.d`` unless ``nftables.enforce_include_dir`` is set.
 
     The ``files.template`` operation renders each managed file and reports
     changes. The unit restarts only when a managed file changes and
@@ -95,6 +96,19 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
     if config.enforce_include_dir:
         _remove_stale(managed_paths)
 
+    selected = files.link(
+        name="Select the complete firewall policy",
+        path=f"{NFTABLES_DIR}/active.nft",
+        target="ruleset.nft",
+        _sudo=True,
+    )
+    changed = changed or selected.will_change
+    files.file(
+        name="Remove the obsolete firewall candidate",
+        path=f"{NFTABLES_DIR}/candidate.nft",
+        present=False,
+        _sudo=True,
+    )
     systemd_ops.service(
         name="Manage the nftables service",
         service=_SERVICE,

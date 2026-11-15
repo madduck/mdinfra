@@ -50,28 +50,32 @@ def test_applies_baseline_before_services_and_complete_policy_after(
     final = next(
         i
         for i, cmd in enumerate(commands)
-        if "/usr/sbin/nft -f /etc/nftables/candidate.nft" in cmd
+        if "/usr/sbin/nft -f /etc/nftables/ruleset.nft" in cmd
     )
     assert baseline < service < final
     assert state.results[host].error_ops == 0
     baseline_text = uploaded["/etc/nftables/baseline.nft"]
-    candidate = uploaded["/etc/nftables/candidate.nft"]
+    complete = uploaded["/etc/nftables/ruleset.nft"]
+    assert "/etc/nftables/candidate.nft" not in uploaded
+    assert 'include "/etc/nftables/baseline.nft"' in complete
+    assert "type filter hook" not in complete
     assert "include " not in baseline_text
     assert "22000" not in baseline_text
     assert "tcp dport 22" in baseline_text
     assert "table inet firewall" in baseline_text
-    assert "chain output_new {\n        accept" in baseline_text
-    assert 'include "/etc/nftables/local.d/*.nft"' in candidate
-    assert 'include "/etc/nftables/include.d/*.nft"' in candidate
+    assert "chain output_policy {\n        accept" in baseline_text
+    assert 'include "/etc/nftables/local.d/*.nft"' in complete
+    assert 'include "/etc/nftables/include.d/*.nft"' in complete
     rules = uploaded["/etc/nftables/include.d/50-syncthing_sync.nft"]
     assert rules.count("tcp dport 22000") == 1
     assert "add rule inet firewall input_new" in rules
-    assert "--check -f /etc/nftables/candidate.nft" in "\n".join(commands)
+    assert "--check -f /etc/nftables/ruleset.nft" in "\n".join(commands)
     assert any(
-        cmd.startswith("install -o root -g adm -m 660 /etc/nftables/candidate.nft")
-        and "&& mv -f /etc/nftables/ruleset.nft.next /etc/nftables/ruleset.nft" in cmd
+        cmd.startswith("ln -sfn ruleset.nft /etc/nftables/active.nft.next")
+        and "&& mv -f /etc/nftables/active.nft.next /etc/nftables/active.nft" in cmd
         for cmd in commands
     )
+    assert not any(cmd.startswith("install ") for cmd in commands)
 
 
 @pytest.mark.parametrize("safety", [False, True])
@@ -96,8 +100,12 @@ def test_safety_hatch_is_independent_of_normal_ssh_policy(
     with patch.object(FakeConnector, "put_file", upload):
         add_deploy(state, deploy)
         run_ops(state)
-    for path in ("baseline.nft", "candidate.nft"):
-        assert ("tcp dport 22" in uploaded[f"/etc/nftables/{path}"]) is safety
+    baseline = uploaded["/etc/nftables/baseline.nft"]
+    complete = uploaded["/etc/nftables/ruleset.nft"].replace(
+        'include "/etc/nftables/baseline.nft"', baseline
+    )
+    for policy in (baseline, complete):
+        assert ("tcp dport 22" in policy) is safety
 
 
 def test_exception_does_not_schedule_complete_policy(state: State, host: Host) -> None:
@@ -111,7 +119,10 @@ def test_exception_does_not_schedule_complete_policy(state: State, host: Host) -
         add_deploy(state, deploy)
     run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
-    assert not any("candidate.nft" in command for command in commands)
+    assert not any(
+        "/usr/sbin/nft -f /etc/nftables/ruleset.nft" in command for command in commands
+    )
+    assert not any("ln -sfn ruleset.nft" in command for command in commands)
 
 
 def test_rejects_late_requests_reentry_and_nested_contexts(state: State) -> None:
@@ -166,9 +177,8 @@ def test_ignored_service_failure_keeps_baseline(state: State, host: Host) -> Non
         run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
     assert not any(
-        "/usr/sbin/nft -f /etc/nftables/candidate.nft" in cmd for cmd in commands
+        "/usr/sbin/nft -f /etc/nftables/ruleset.nft" in cmd for cmd in commands
     )
     assert not any(
-        "install -o root -g adm -m 660 /etc/nftables/candidate.nft" in cmd
-        for cmd in commands
+        "ln -sfn ruleset.nft /etc/nftables/active.nft.next" in cmd for cmd in commands
     )

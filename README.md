@@ -213,13 +213,30 @@ Declare every service requirement on each run. Omitting a requirement removes it
 The standalone deployment's `enforce_include_dir` and `autoreload` switches do not
 change the context's ownership or its two mandatory policy applications.
 
-Both policies replace the managed tables in one nftables transaction. The
-complete policy is validated and applied before it replaces the boot policy.
-Until then, `/etc/nftables/ruleset.nft` contains only the baseline. A failed
-operation, including an ignored service error, prevents final application.
-After a failure following baseline activation, the baseline remains active and
-loads on reboot. A Python exception in the body prevents finalisation. It does
-not undo previously scheduled operations.
+The host stores the scaffold once, in `/etc/nftables/baseline.nft`. With default
+settings, `/etc/nftables/ruleset.nft` contains only these nftables includes:
+
+```nft
+include "/etc/nftables/baseline.nft"
+include "/etc/nftables/local.d/*.nft"
+include "/etc/nftables/include.d/*.nft"
+```
+
+Non-default interface, outgoing, or ICMP settings add small overrides before the
+rule directories load. The scaffold is not expanded again. The baseline's
+management and outgoing defaults follow the extension chains, so they do not
+bypass SSH source tracking or explicit service rules.
+
+The systemd unit loads `/etc/nftables/active.nft`. This symlink points to
+`baseline.nft` on context entry. The complete policy is validated and applied
+before the symlink switches atomically to `ruleset.nft`. Both policies replace
+the managed tables in one nftables transaction. The context removes the obsolete
+`candidate.nft` file from earlier deployments.
+
+A failed operation, including an ignored service error, prevents final
+application. After a failure following baseline activation, the baseline remains
+selected for reboot. A Python exception in the body prevents finalisation. It
+does not undo previously scheduled operations.
 
 Every run temporarily removes service exceptions, even when all files match.
 Expect interruptions to new service connections and guest forwarding. Both policy
@@ -231,7 +248,12 @@ unit leaves the current firewall active.
 The `mdinfra.deploys.nftables` module manages the host firewall with
 nftables. Its `ensure` deployment installs the `nftables` package, writes the
 ruleset, and installs and starts a systemd unit that loads the ruleset before
-the network comes up.
+the network comes up. The standalone deployment uses the same baseline and
+include wrapper, and selects `ruleset.nft` through `active.nft`.
+
+Move full-scaffold template overrides from `templates/nftables/ruleset.j2` to
+`templates/nftables/baseline.j2`. Keep wrapper overrides in `ruleset.j2` and use
+nftables includes to load the baseline and rule directories.
 
 The deployment renders files with pyinfra’s `files.template` operation. The
 Jinja loader searches `./templates` before the package templates. The deployment

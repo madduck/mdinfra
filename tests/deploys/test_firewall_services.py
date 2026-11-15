@@ -44,7 +44,7 @@ def test_combines_service_requirements_once(
         run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
     assert (
-        sum("/usr/sbin/nft -f /etc/nftables/candidate.nft" in cmd for cmd in commands)
+        sum("/usr/sbin/nft -f /etc/nftables/ruleset.nft" in cmd for cmd in commands)
         == 1
     )
     assert not any("systemctl restart" in cmd for cmd in commands)

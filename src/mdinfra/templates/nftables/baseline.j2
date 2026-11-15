@@ -1,3 +1,93 @@
-{# The baseline never loads local or generated exceptions. #}
-{% extends "nftables/ruleset.j2" %}
-{% block rule_includes %}{% endblock %}
+{#
+    The single copy of the filter scaffold. It never loads rule directories.
+    Extension chains run before the management and outgoing fallback rules.
+
+    Context:
+        config: The safe baseline NftablesConfig for this host.
+#}
+{% extends "nftables/base.j2" %}
+{% import "nftables/_macros.j2" as nft %}
+{% set table_family = "inet" %}
+{% set table_name = config.table_name %}
+{% set hooks = ["input", "output", "forward"] %}
+
+{% block header %}
+{% include "nftables/flush.j2" %}
+{% endblock %}
+
+{% block sets %}
+    set local_ifaces {
+        type ifname
+        elements = { {{ config.unwalled_ifaces | join(",") }} }
+    }
+{% endblock %}
+
+{% block chains %}
+{% for hook in hooks %}
+{% set in_iface = "iifname @local_ifaces " if hook in ["input", "forward"] else "" %}
+{% set out_iface = "oifname @local_ifaces " if hook in ["output", "forward"] else "" %}
+    chain {{ hook }} {
+        type filter hook {{ hook }} priority {{ config.chain_priority }}; policy drop;
+        jump {{ hook }}_pre
+        {{ in_iface }}{{ out_iface }}accept comment "Interface excluded from filtering"
+        jump icmp_policy
+        ct state vmap {
+            invalid    : jump invalid_policy,
+            established: accept,
+            related    : jump {{ hook }}_related,
+            new        : jump {{ hook }}_new
+        }
+{% if hook == "input" and config.safety_22_hatch %}
+        ct state new tcp dport 22 counter accept comment "Management safety hatch"
+{% elif hook == "output" %}
+        ct state new jump output_policy
+{% endif %}
+        goto drop_policy
+    }
+    chain {{ hook }}_pre {}
+    chain {{ hook }}_new {}
+    chain {{ hook }}_related {
+{% if not config.accept_all_icmp %}
+        meta l4proto icmp counter accept
+        meta l4proto icmpv6 counter accept
+{% endif %}
+        counter accept
+    }
+
+{% endfor %}
+    chain output_policy {
+{% if config.accept_output %}
+        accept
+{% endif %}
+    }
+
+    chain icmp_policy {
+{{ nft.icmp_policy(config) | indent(8, true) }}
+    }
+
+    {{ nft.log_limit_set("invalid_log_limit4", "ipv4_addr", "3h") }}
+    {{ nft.log_limit_set("invalid_log_limit6", "ipv6_addr", "3h") }}
+
+    chain invalid_policy {
+        {{ nft.log_limit("ip", "invalid_log_limit4", "1/hour burst 5 packets", "[invalid] ") }}
+        {{ nft.log_limit("ip6", "invalid_log_limit6", "1/hour burst 5 packets", "[invalid] ") }}
+{% if config.reject_instead_of_drop %}
+        counter reject comment "Be a little more friendly than drop"
+{% else %}
+        counter drop
+{% endif %}
+    }
+
+    {{ nft.log_limit_set("drop_log_limit4", "ipv4_addr", "3h") }}
+    {{ nft.log_limit_set("drop_log_limit6", "ipv6_addr", "3h") }}
+
+    chain drop_policy {
+        {{ nft.log_limit("ip", "drop_log_limit4", "1/minute burst 5 packets", "[" ~ config.drop_verdict ~ "] ") }}
+        {{ nft.log_limit("ip6", "drop_log_limit6", "1/minute burst 5 packets", "[" ~ config.drop_verdict ~ "] ") }}
+{% if config.reject_instead_of_drop %}
+        counter reject comment "Be a little more friendly than drop"
+{% else %}
+        counter drop
+{% endif %}
+    }
+{% endblock %}

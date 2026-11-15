@@ -1,5 +1,8 @@
 """Reconcile complete firewall requests even when file contents do not change."""
 
+# Execute only generated symlink commands against temporary paths.
+import subprocess  # nosec B404
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -9,11 +12,11 @@ from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.firewall import Firewall
 
-from .test_nftables import _commands, _state
+from .test_nftables import _commands, _contents, _state
 
 
 def test_unchanged_files_still_apply_both_policies() -> None:
-    """The runtime baseline must be replaced even when candidate files match."""
+    """Replace the runtime baseline even when complete-policy files match."""
     uploaded: dict[str, str] = {}
     original = FakeConnector.put_file
 
@@ -38,7 +41,7 @@ def test_unchanged_files_still_apply_both_policies() -> None:
     assert uploaded == {}
     commands = _commands(second)
     assert commands.count("systemctl restart nftables.service") == 1
-    assert commands.count("/usr/sbin/nft -f /etc/nftables/candidate.nft") == 1
+    assert commands.count("/usr/sbin/nft -f /etc/nftables/ruleset.nft") == 1
     assert "systemctl daemon-reload" not in commands
 
 
@@ -57,5 +60,52 @@ def test_removes_stale_request_before_complete_application() -> None:
     removal = next(
         i for i, command in enumerate(commands) if command == f"rm -f {stale}"
     )
-    application = commands.index("/usr/sbin/nft -f /etc/nftables/candidate.nft")
+    application = commands.index("/usr/sbin/nft -f /etc/nftables/ruleset.nft")
     assert removal < application
+
+
+def test_removes_obsolete_candidate_file() -> None:
+    """Clean up the duplicate left by earlier context deployments."""
+    contents = _contents()
+    contents["/etc/nftables/candidate.nft"] = "# obsolete duplicate\n"
+    state = _state(contents=contents)
+
+    def deploy() -> None:
+        with Firewall():
+            pass
+
+    add_deploy(state, deploy)
+    run_ops(state)
+    commands = _commands(state)
+    assert "rm -f /etc/nftables/candidate.nft" in commands
+    assert commands.index("rm -f /etc/nftables/candidate.nft") < commands.index(
+        "/usr/sbin/nft -f /etc/nftables/ruleset.nft"
+    )
+
+
+def test_policy_selection_uses_atomic_symlinks(tmp_path: Path) -> None:
+    """Select baseline, complete policy, then baseline again without copying."""
+    state = _state()
+
+    def deploy() -> None:
+        with Firewall():
+            pass
+
+    add_deploy(state, deploy)
+    run_ops(state)
+    selections = [cmd for cmd in _commands(state) if cmd.startswith("ln -sfn ")]
+    assert len(selections) == 2
+    (tmp_path / "baseline.nft").write_text("baseline\n", encoding="utf-8")
+    (tmp_path / "ruleset.nft").write_text("complete\n", encoding="utf-8")
+    for command, expected in zip(
+        [*selections, selections[0]],
+        ["baseline.nft", "ruleset.nft", "baseline.nft"],
+        strict=True,
+    ):
+        subprocess.run(  # nosec B603, B607
+            ["sh", "-ec", command.replace("/etc/nftables", str(tmp_path))],
+            check=True,
+        )
+        assert (tmp_path / "active.nft").is_symlink()
+        assert (tmp_path / "active.nft").readlink() == Path(expected)
+        assert not (tmp_path / "active.nft.next").exists()

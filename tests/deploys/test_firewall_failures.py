@@ -90,11 +90,11 @@ def test_requests_validate_lifecycle_protocol_and_ranges(state: State) -> None:
 @pytest.mark.parametrize(
     "failed_command",
     [
-        "/usr/sbin/nft --check -f /etc/nftables/candidate.nft",
-        "/usr/sbin/nft -f /etc/nftables/candidate.nft",
+        "/usr/sbin/nft --check -f /etc/nftables/ruleset.nft",
+        "/usr/sbin/nft -f /etc/nftables/ruleset.nft",
     ],
 )
-def test_final_failure_does_not_persist_candidate(
+def test_final_failure_does_not_select_complete_policy(
     state: State,
     host: Host,
     failed_command: str,
@@ -117,10 +117,9 @@ def test_final_failure_does_not_persist_candidate(
     commands = cast(FakeConnector, host.connector).executed_commands
     assert state.results[host].error_ops == 1
     assert any(
-        cmd.startswith("install -o root -g adm -m 660 /etc/nftables/baseline.nft")
+        cmd.startswith("ln -sfn baseline.nft /etc/nftables/active.nft.next")
         for cmd in commands
     )
     assert not any(
-        "install -o root -g adm -m 660 /etc/nftables/candidate.nft" in cmd
-        for cmd in commands
+        "ln -sfn ruleset.nft /etc/nftables/active.nft.next" in cmd for cmd in commands
     )

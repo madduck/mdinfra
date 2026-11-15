@@ -28,3 +28,24 @@ set {{ name }} { type {{ family }}; flags dynamic; timeout {{ timeout }}; }
 {% macro log_limit(family, setname, rate, prefix) -%}
 meta pkttype host add @{{ setname }} { {{ family }} saddr limit rate {{ rate }} } log prefix "{{ prefix }}"
 {%- endmacro %}
+
+{# Render the ICMP policy shared by the baseline and the complete-policy override.
+   Distinct meter names avoid collisions with meters from a flushed chain. #}
+{% macro icmp_policy(config, meter_suffix="") -%}
+{% if config.accept_all_icmp %}
+icmp type echo-request meter pings{{ meter_suffix }} { ip saddr timeout 60s limit rate over 2/second burst 2 packets } drop
+icmpv6 type echo-request meter pings6{{ meter_suffix }} { ip6 saddr timeout 60s limit rate over 2/second burst 2 packets } drop
+meta l4proto icmp counter accept
+meta l4proto icmpv6 counter accept
+{% else %}
+icmpv6 type {
+    nd-neighbor-solicit,
+    nd-router-advert,
+    nd-neighbor-advert
+} counter accept
+{% if config.answer_icmp_echo %}
+icmp type echo-request meter pings { ip saddr timeout 60s limit rate 2/second burst 2 packets } accept
+icmpv6 type echo-request meter pings6 { ip6 saddr timeout 60s limit rate 2/second burst 2 packets } accept
+{% endif %}
+{% endif %}
+{%- endmacro %}

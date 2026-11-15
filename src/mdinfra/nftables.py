@@ -16,7 +16,7 @@ shape, so an existing deployment keeps working after the move to pyinfra.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from gettext import gettext as _
 from shlex import quote
 from typing import Any, Literal, Mapping
@@ -279,6 +279,16 @@ class NftablesConfig:
         )
 
     @property
+    def baseline(self) -> NftablesConfig:
+        """Return safe scaffold settings without complete-policy exceptions."""
+        return replace(
+            self,
+            unwalled_ifaces=("lo",),
+            accept_all_icmp=False,
+            accept_output=True,
+        )
+
+    @property
     def drop_verdict(self) -> Literal["drop", "reject"]:
         """Return the verdict for unwanted packets."""
         return "reject" if self.reject_instead_of_drop else "drop"
@@ -336,8 +346,9 @@ def managed_files(
 ) -> tuple[ManagedFile, ...]:
     """Return the files the deployment installs for a host.
 
-    The order matters: the scaffold and its prelude come first, then the
-    built-in rules, then the generated rules. The service unit is last.
+    The safe baseline scaffold comes first, followed by the complete-policy
+    include wrapper, built-in rules, and generated rules. The service unit
+    loads the policy selected by ``active.nft``.
 
     Args:
         config: The host configuration.
@@ -354,6 +365,11 @@ def managed_files(
     """
     context: Mapping[str, Any] = {"config": config}
     files: list[ManagedFile] = [
+        ManagedFile(
+            f"{NFTABLES_DIR}/baseline.nft",
+            "nftables/baseline.j2",
+            {"config": config.baseline},
+        ),
         ManagedFile(f"{NFTABLES_DIR}/ruleset.nft", "nftables/ruleset.j2", context),
         ManagedFile(
             f"{INCLUDE_DIR}/00-accounting.nft",

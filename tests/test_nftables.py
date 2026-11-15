@@ -389,6 +389,7 @@ def test_managed_files_default_set() -> None:
     paths = [managed.path for managed in managed_files(config, ())]
 
     assert paths == [
+        f"{NFTABLES_DIR}/baseline.nft",
         f"{NFTABLES_DIR}/ruleset.nft",
         f"{INCLUDE_DIR}/00-accounting.nft",
         f"{INCLUDE_DIR}/20-ssh.nft",
