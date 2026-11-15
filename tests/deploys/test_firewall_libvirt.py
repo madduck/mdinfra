@@ -60,8 +60,9 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
     unit = uploaded["/etc/systemd/system/libvirt-nftables-restore.service"]
     assert "ReloadPropagatedFrom=nftables.service" in unit
     assert "ExecReload=/usr/local/sbin/restore-nftables" in unit
-    assert ("reload libvirtd.service" in unit) is enforce_entire_ruleset
-    assert ("Requires=libvirtd.service" in unit) is enforce_entire_ruleset
+    assert ("restart libvirtd.service" in unit) is enforce_entire_ruleset
+    assert "reload libvirtd.service" not in unit
+    assert "Requires=libvirtd.service" not in unit
     # The firewall unit stays independent of the installed integrations.
     assert "libvirt" not in uploaded["/etc/systemd/system/nftables.service"]
     commands = cast(FakeConnector, host.connector).executed_commands

@@ -263,18 +263,80 @@ def test_restoration_runs_after_nftables_without_blocking_it(
     assert "RemainAfterExit=yes" in unit
     assert "ExecStart=/usr/local/sbin/restore-nftables" in unit
     assert "ExecReload=/usr/local/sbin/restore-nftables" in unit
-    assert ("Requires=libvirtd.service" in unit) is enforce_entire_ruleset
+    # Restarting a required daemon must not stop the restoration service itself.
+    assert "Requires=libvirtd.service" not in unit
+    assert "systemctl reload libvirtd.service" not in unit
     assert (
-        "ExecStartPre=/bin/systemctl reload libvirtd.service" in unit
+        "ExecStartPre=/bin/systemctl restart libvirtd.service" in unit
     ) is enforce_entire_ruleset
     assert (
-        "ExecReload=/bin/systemctl reload libvirtd.service" in unit
+        "ExecReload=/bin/systemctl restart libvirtd.service" in unit
     ) is enforce_entire_ruleset
     if enforce_entire_ruleset:
         assert unit.index("ExecStartPre=") < unit.index("ExecStart=")
         assert unit.index(
-            "ExecReload=/bin/systemctl reload libvirtd.service"
+            "ExecReload=/bin/systemctl restart libvirtd.service"
         ) < unit.index("ExecReload=/usr/local/sbin/restore-nftables")
+
+
+@pytest.mark.parametrize("event", ["start", "reload"])
+@pytest.mark.parametrize("enforce_entire_ruleset", [False, True])
+@pytest.mark.parametrize("daemon_exit", [0, 1])
+def test_recovery_commands_rebuild_tables_before_restoring_bridges(
+    tmp_path: Path, event: str, enforce_entire_ruleset: bool, daemon_exit: int
+) -> None:
+    """Execute recovery with a fake daemon that rebuilds tables only on restart."""
+    tables = tmp_path / "libvirt-tables"
+    calls = tmp_path / "calls"
+    if not enforce_entire_ruleset:
+        tables.touch()
+    daemon = tmp_path / "systemctl"
+    daemon.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {quote(str(calls))}\n'
+        '[ "$1" = restart ] && [ "$2" = libvirtd.service ] || exit 2\n'
+        f"[ {daemon_exit} -eq 0 ] || exit {daemon_exit}\n"
+        f": > {quote(str(tables))}\n",
+        encoding="utf-8",
+    )
+    daemon.chmod(0o755)
+    restore = tmp_path / "restore"
+    restore.write_text(
+        "#!/bin/sh\nset -e\n"
+        f"test -f {quote(str(tables))}\n"
+        f"printf '%s\\n' 'restore bridges' >> {quote(str(calls))}\n",
+        encoding="utf-8",
+    )
+    restore.chmod(0o755)
+    unit = template_env.get_template(
+        "libvirt/libvirt-nftables-restore.service.j2"
+    ).render(enforce_entire_ruleset=enforce_entire_ruleset)
+    keys = {"ExecStartPre", "ExecStart"} if event == "start" else {"ExecReload"}
+    commands = [
+        line.partition("=")[2]
+        .replace("/bin/systemctl", quote(str(daemon)))
+        .replace("/usr/local/sbin/restore-nftables", quote(str(restore)))
+        for line in unit.splitlines()
+        if line.partition("=")[0] in keys
+    ]
+    # Execute only temporary commands, with systemd's stop-on-first-error order.
+    result = subprocess.run(  # nosec B603, B607
+        ["sh", "-ec", "\n".join(commands)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if enforce_entire_ruleset and daemon_exit:
+        assert result.returncode == daemon_exit
+        assert not tables.exists()
+        assert calls.read_text(encoding="utf-8") == "restart libvirtd.service\n"
+    else:
+        assert result.returncode == 0, result.stderr
+        assert tables.exists()
+        assert calls.read_text(encoding="utf-8").splitlines() == [
+            *(["restart libvirtd.service"] if enforce_entire_ruleset else []),
+            "restore bridges",
+        ]
 
 
 @pytest.mark.parametrize("networks", [[], ["a network", r"back\slash"]])

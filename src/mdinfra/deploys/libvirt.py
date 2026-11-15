@@ -28,9 +28,10 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     This deployment owns host-firewall rules, runtime membership hooks, and
     bridge restoration. The firewall context applies the rules and schedules
     restoration after successful application. When the firewall enforces the
-    entire ruleset, the restoration service reloads ``libvirtd.service`` before
-    restoring bridge membership. It also runs after nftables starts, restarts,
-    or reloads. Libvirt services and guest networks are not restarted.
+    entire ruleset, the restoration service restarts ``libvirtd.service`` before
+    restoring bridge membership. A daemon reload preserves libvirt's cached
+    global-chain state and cannot rebuild deleted tables. Recovery also runs
+    after nftables starts, restarts, or reloads. Guest networks are not restarted.
 
     Link ``/etc/libvirt/hooks/network`` to the generic dispatcher. Fail rather
     than replace an existing non-link. The dispatcher runs network hook helpers.
