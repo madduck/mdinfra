@@ -1,6 +1,8 @@
 {#
     Mosh owns its UDP accept rules and recent-SSH source tracking.
-    Tracking does not accept SSH traffic. The host's SSH policy controls access.
+    Track original-direction packets on established inbound TCP/22 connections
+    before the scaffold accepts established traffic. Do not accept SSH here.
+    A completed TCP connection does not prove a successful SSH login.
     Without filtering, accept UDP traffic from any source.
 
     Context:
@@ -15,9 +17,9 @@ table inet {{ table_name }} {
     set recent_ssh_connections6 { type ipv6_addr; flags dynamic,timeout; timeout 30s; }
 
     chain input_pre {
-        ct state new tcp flags syn tcp dport 22 \
+        ct state established ct direction original tcp dport 22 \
             update @recent_ssh_connections4 { ip saddr }
-        ct state new tcp flags syn tcp dport 22 \
+        ct state established ct direction original tcp dport 22 \
             update @recent_ssh_connections6 { ip6 saddr }
     }
 {% endif %}

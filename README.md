@@ -384,14 +384,18 @@ with Firewall() as firewall:
 
 Mosh defaults to `portrange=(60000, 61000)` and
 `require_ssh_connection=True`. The Mosh deployment owns the IPv4 and IPv6
-`recent_ssh_connections` sets and the rules that populate them. Entries expire
-30 seconds after the last matching packet. This tracks SSH SYN sources, not
-successful SSH logins. The tracking rules do not accept SSH traffic.
+`recent_ssh_connections` sets and the rules that populate them. The rules record
+client sources from established inbound TCP/22 connections, not initial SYN
+packets. They match only the connection's original direction. Tracking runs in
+`input_pre`, before the firewall accepts established traffic. Entries expire
+30 seconds after the last matching packet. A completed TCP connection does not
+prove a successful SSH login. The tracking rules do not accept SSH traffic.
 `accept_incoming_ssh` controls the built-in SSH accept rule independently.
 
 Set `require_ssh_connection=False` to accept the UDP range from any source.
-Use matching ports when starting Mosh sessions. The deployment does not configure
-the Mosh server. The firewall applies all service requirements together on exit.
+This omits the tracking sets and rules. Use matching ports when starting Mosh
+sessions. The deployment does not configure the Mosh server.
+The firewall applies all service requirements together on exit.
 
 Replace the old `table_name` and `input_chain_name` arguments with
 `firewall=firewall`. Configure the table once on the context. Keep local Mosh

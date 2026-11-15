@@ -23,7 +23,8 @@ def ensure(
     Args:
         firewall: Open firewall context that collects the host's requirements.
             If omitted or None, skip firewall registration.
-        require_ssh_connection: Accept only sources recently recorded by SSH.
+        require_ssh_connection: Accept only sources recently seen on established
+            inbound TCP/22 connections. This does not verify SSH authentication.
         portrange: Inclusive lower and upper UDP ports. Use matching ports
             when starting Mosh sessions. This does not configure the server.
     """
