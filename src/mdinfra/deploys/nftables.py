@@ -23,6 +23,7 @@ from pyinfra.operations import systemd as systemd_ops
 from ..nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
+    RUNTIME_DIR,
     ManagedFile,
     NftablesConfig,
     build_openport_rules,
@@ -35,6 +36,7 @@ _DIRECTORIES: tuple[tuple[str, str, str], ...] = (
     (NFTABLES_DIR, "adm", "0770"),
     (f"{NFTABLES_DIR}/local.d", "adm", "0770"),
     (INCLUDE_DIR, "adm", "0770"),
+    (RUNTIME_DIR, "root", "0755"),
 )
 
 _SERVICE = "nftables.service"
@@ -46,7 +48,7 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
 
     The deployment installs the ``nftables`` package, writes the ruleset
     baseline scaffold, include wrapper, and generated rules. It selects the
-    complete policy through ``active.nft`` and installs and starts a systemd
+    complete policy through ``/run/nftables/active.nft`` and starts a systemd
     unit that loads the selected policy before the network comes up. It preserves
     unmanaged files in ``include.d`` unless ``nftables.enforce_include_dir`` is set.
 
@@ -98,11 +100,17 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
 
     selected = files.link(
         name="Select the complete firewall policy",
-        path=f"{NFTABLES_DIR}/active.nft",
-        target="ruleset.nft",
+        path=f"{RUNTIME_DIR}/active.nft",
+        target=f"{NFTABLES_DIR}/ruleset.nft",
         _sudo=True,
     )
     changed = changed or selected.will_change
+    files.link(
+        name="Remove the obsolete firewall selector",
+        path=f"{NFTABLES_DIR}/active.nft",
+        present=False,
+        _sudo=True,
+    )
     files.file(
         name="Remove the obsolete firewall candidate",
         path=f"{NFTABLES_DIR}/candidate.nft",

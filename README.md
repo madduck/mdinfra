@@ -259,16 +259,22 @@ rule directories load. The scaffold is not expanded again. The baseline's
 management and outgoing defaults follow the extension chains, so they do not
 bypass SSH source tracking or explicit service rules.
 
-The systemd unit loads `/etc/nftables/active.nft`. This symlink points to
-`baseline.nft` on context entry. The complete policy is validated and applied
-before the symlink switches atomically to `ruleset.nft`. Both policies replace
-the managed tables in one nftables transaction. The context removes the obsolete
+The systemd unit loads `/run/nftables/active.nft`. This runtime symlink points to
+`/etc/nftables/baseline.nft` on context entry. The complete policy is validated
+and applied before the symlink switches atomically to `/etc/nftables/ruleset.nft`.
+Both policies replace the managed tables in one nftables transaction.
+The deployments remove the obsolete `/etc/nftables/active.nft` symlink and
 `candidate.nft` file from earlier deployments.
+
+The systemd unit creates `/run/nftables` and preserves the selector across
+service stops and restarts. A reboot clears this runtime directory. When the
+selector is absent, the unit creates it with `/etc/nftables/ruleset.nft` as its
+target before loading the firewall.
 
 A failed operation, including an ignored service error, prevents final
 application. After a failure following baseline activation, the baseline remains
-selected for reboot. A Python exception in the body prevents finalisation. It
-does not undo previously scheduled operations.
+selected until the next successful deployment or reboot. A Python exception in
+the body prevents finalisation. It does not undo previously scheduled operations.
 
 Every run temporarily removes service exceptions, even when all files match.
 Expect interruptions to new service connections and guest forwarding. Both policy
@@ -281,7 +287,8 @@ The `mdinfra.deploys.nftables` module manages the host firewall with
 nftables. Its `ensure` deployment installs the `nftables` package, writes the
 ruleset, and installs and starts a systemd unit that loads the ruleset before
 the network comes up. The standalone deployment uses the same baseline and
-include wrapper, and selects `ruleset.nft` through `active.nft`.
+include wrapper, and selects `/etc/nftables/ruleset.nft` through
+`/run/nftables/active.nft`.
 
 Move full-scaffold template overrides from `templates/nftables/ruleset.j2` to
 `templates/nftables/baseline.j2`. Keep wrapper overrides in `ruleset.j2` and use

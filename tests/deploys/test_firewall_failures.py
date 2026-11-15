@@ -99,7 +99,7 @@ def test_final_failure_does_not_select_complete_policy(
     host: Host,
     failed_command: str,
 ) -> None:
-    """Keep the baseline boot policy when validation or application fails."""
+    """Keep the runtime baseline when validation or application fails."""
     original = FakeConnector.run_shell_command
 
     def run(self: FakeConnector, command: Any, **kwargs: Any) -> Any:
@@ -117,9 +117,12 @@ def test_final_failure_does_not_select_complete_policy(
     commands = cast(FakeConnector, host.connector).executed_commands
     assert state.results[host].error_ops == 1
     assert any(
-        cmd.startswith("ln -sfn baseline.nft /etc/nftables/active.nft.next")
+        cmd.startswith(
+            "ln -sfn /etc/nftables/baseline.nft /run/nftables/active.nft.next"
+        )
         for cmd in commands
     )
     assert not any(
-        "ln -sfn ruleset.nft /etc/nftables/active.nft.next" in cmd for cmd in commands
+        "ln -sfn /etc/nftables/ruleset.nft /run/nftables/active.nft.next" in cmd
+        for cmd in commands
     )

@@ -71,8 +71,10 @@ def test_applies_baseline_before_services_and_complete_policy_after(
     assert "add rule inet firewall input_new" in rules
     assert "--check -f /etc/nftables/ruleset.nft" in "\n".join(commands)
     assert any(
-        cmd.startswith("ln -sfn ruleset.nft /etc/nftables/active.nft.next")
-        and "&& mv -f /etc/nftables/active.nft.next /etc/nftables/active.nft" in cmd
+        cmd.startswith(
+            "ln -sfn /etc/nftables/ruleset.nft /run/nftables/active.nft.next"
+        )
+        and "&& mv -f /run/nftables/active.nft.next /run/nftables/active.nft" in cmd
         for cmd in commands
     )
     assert not any(cmd.startswith("install ") for cmd in commands)
@@ -122,7 +124,7 @@ def test_exception_does_not_schedule_complete_policy(state: State, host: Host) -
     assert not any(
         "/usr/sbin/nft -f /etc/nftables/ruleset.nft" in command for command in commands
     )
-    assert not any("ln -sfn ruleset.nft" in command for command in commands)
+    assert not any("ln -sfn /etc/nftables/ruleset.nft" in cmd for cmd in commands)
 
 
 def test_rejects_late_requests_reentry_and_nested_contexts(state: State) -> None:
@@ -180,5 +182,6 @@ def test_ignored_service_failure_keeps_baseline(state: State, host: Host) -> Non
         "/usr/sbin/nft -f /etc/nftables/ruleset.nft" in cmd for cmd in commands
     )
     assert not any(
-        "ln -sfn ruleset.nft /etc/nftables/active.nft.next" in cmd for cmd in commands
+        "ln -sfn /etc/nftables/ruleset.nft /run/nftables/active.nft.next" in cmd
+        for cmd in commands
     )

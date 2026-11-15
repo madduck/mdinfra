@@ -83,6 +83,22 @@ def test_removes_obsolete_candidate_file() -> None:
     )
 
 
+def test_removes_obsolete_selector() -> None:
+    """Remove the selector in /etc before starting the updated service."""
+    state = _state(legacy_active=True)
+
+    def deploy() -> None:
+        with Firewall():
+            pass
+
+    add_deploy(state, deploy)
+    run_ops(state)
+    commands = _commands(state)
+    assert commands.index("rm -f /etc/nftables/active.nft") < commands.index(
+        "systemctl restart nftables.service"
+    )
+
+
 def test_policy_selection_uses_atomic_symlinks(tmp_path: Path) -> None:
     """Select baseline, complete policy, then baseline again without copying."""
     state = _state()
@@ -95,17 +111,26 @@ def test_policy_selection_uses_atomic_symlinks(tmp_path: Path) -> None:
     run_ops(state)
     selections = [cmd for cmd in _commands(state) if cmd.startswith("ln -sfn ")]
     assert len(selections) == 2
-    (tmp_path / "baseline.nft").write_text("baseline\n", encoding="utf-8")
-    (tmp_path / "ruleset.nft").write_text("complete\n", encoding="utf-8")
+    assert any("mkdir -p /run/nftables" in cmd for cmd in _commands(state))
+    configuration = tmp_path / "etc"
+    runtime = tmp_path / "run"
+    configuration.mkdir()
+    runtime.mkdir()
+    (configuration / "baseline.nft").write_text("baseline\n", encoding="utf-8")
+    (configuration / "ruleset.nft").write_text("complete\n", encoding="utf-8")
     for command, expected in zip(
         [*selections, selections[0]],
         ["baseline.nft", "ruleset.nft", "baseline.nft"],
         strict=True,
     ):
-        subprocess.run(  # nosec B603, B607
-            ["sh", "-ec", command.replace("/etc/nftables", str(tmp_path))],
-            check=True,
+        command = command.replace("/etc/nftables", str(configuration)).replace(
+            "/run/nftables", str(runtime)
         )
-        assert (tmp_path / "active.nft").is_symlink()
-        assert (tmp_path / "active.nft").readlink() == Path(expected)
-        assert not (tmp_path / "active.nft.next").exists()
+        subprocess.run(["sh", "-ec", command], check=True)  # nosec B603, B607
+        active = runtime / "active.nft"
+        assert active.is_symlink()
+        assert active.readlink() == configuration / expected
+        assert active.read_text(encoding="utf-8") == (
+            "complete\n" if expected == "ruleset.nft" else "baseline\n"
+        )
+        assert not (runtime / "active.nft.next").exists()

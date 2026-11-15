@@ -45,5 +45,5 @@ def test_cli_orders_heterogeneous_hosts(tmp_path: Path, dry: bool) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Apply the baseline firewall" in result.stderr
-    assert "Validate, apply, and persist the complete firewall" in result.stderr
+    assert "Validate, apply, and select the complete firewall" in result.stderr
     assert "Restore active libvirt bridges" in result.stderr

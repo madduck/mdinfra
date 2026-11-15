@@ -327,6 +327,9 @@ class ManagedFile:
 #: The directory that holds the managed nftables configuration.
 NFTABLES_DIR = "/etc/nftables"
 
+#: The directory that holds the runtime policy selector.
+RUNTIME_DIR = "/run/nftables"
+
 #: The directory that holds the generated and built-in rules.
 INCLUDE_DIR = f"{NFTABLES_DIR}/include.d"
 
@@ -342,7 +345,7 @@ def managed_files(
 
     The safe baseline scaffold comes first, followed by the complete-policy
     include wrapper, built-in rules, and generated rules. The service unit
-    loads the policy selected by ``active.nft``.
+    loads the policy selected by ``/run/nftables/active.nft``.
 
     Args:
         config: The host configuration.

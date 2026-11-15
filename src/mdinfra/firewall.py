@@ -16,6 +16,7 @@ from .deploys.nftables import _remove_stale, _write
 from .nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
+    RUNTIME_DIR,
     SERVICE_FILE,
     DportRule,
     ManagedFile,
@@ -33,8 +34,9 @@ class Firewall:
     passed explicitly, not read from inventory data. The context owns every
     ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
     only with the complete policy. Both policy boundaries always execute.
-    The complete policy includes the baseline at load time. ``active.nft``
-    selects the baseline for boot until the complete policy applies successfully.
+    The complete policy includes the baseline at load time.
+    ``/run/nftables/active.nft`` selects the baseline until the complete policy
+    applies successfully. A reboot resets the selector to the complete policy.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -223,6 +225,14 @@ class Firewall:
                 mode="0770",
                 _sudo=True,
             )
+        files.directory(
+            name=f"Ensure {RUNTIME_DIR} exists",
+            path=RUNTIME_DIR,
+            user="root",
+            group="root",
+            mode="0755",
+            _sudo=True,
+        )
         _write(
             ManagedFile(
                 f"{NFTABLES_DIR}/baseline.nft",
@@ -245,6 +255,12 @@ class Firewall:
                 f"/usr/sbin/nft --check -f {NFTABLES_DIR}/baseline.nft",
                 _select_policy("baseline"),
             ],
+            _sudo=True,
+        )
+        files.link(
+            name="Remove the obsolete firewall selector",
+            path=f"{NFTABLES_DIR}/active.nft",
+            present=False,
             _sudo=True,
         )
         systemd.daemon_reload(
@@ -292,7 +308,7 @@ class Firewall:
             return result.error_ops == 0 and result.ignored_error_ops == 0
 
         applied = server.shell(
-            name="Validate, apply, and persist the complete firewall",
+            name="Validate, apply, and select the complete firewall",
             commands=[
                 f"/usr/sbin/nft --check -f {NFTABLES_DIR}/ruleset.nft",
                 f"/usr/sbin/nft -f {NFTABLES_DIR}/ruleset.nft",
@@ -315,6 +331,9 @@ def _port_range(port: int | tuple[int, int]) -> tuple[int, int]:
 
 
 def _select_policy(policy: Literal["baseline", "ruleset"]) -> str:
-    """Return a command that atomically selects the boot policy symlink."""
-    target = f"{NFTABLES_DIR}/active.nft"
-    return f"ln -sfn {policy}.nft {target}.next && mv -f {target}.next {target}"
+    """Return a command that atomically selects the runtime policy symlink."""
+    target = f"{RUNTIME_DIR}/active.nft"
+    return (
+        f"ln -sfn {NFTABLES_DIR}/{policy}.nft {target}.next "
+        f"&& mv -f {target}.next {target}"
+    )

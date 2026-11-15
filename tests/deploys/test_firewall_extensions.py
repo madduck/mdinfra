@@ -173,7 +173,7 @@ def test_failed_application_does_not_run_callbacks(
             "application": "/usr/sbin/nft -f /etc/nftables/ruleset.nft",
         }
         if failure == "selection":
-            broken = str(command).startswith("ln -sfn ruleset.nft")
+            broken = str(command).startswith("ln -sfn /etc/nftables/ruleset.nft")
         else:
             broken = str(command) == failed[failure]
         return (False if broken else success), output
