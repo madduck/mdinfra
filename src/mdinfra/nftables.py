@@ -7,10 +7,6 @@ host data into the context a Jinja template renders into an nftables ruleset.
 Nothing here runs a command or touches a host. That keeps the logic testable
 without a pyinfra state and keeps the templates free of branching beyond
 presentation.
-
-The model mirrors the ruleset that the ``pktfilter`` Puppet module generated.
-The scaffolding, the built-in rules, and the generated rules all keep the same
-shape, so an existing deployment keeps working after the move to pyinfra.
 """
 
 from __future__ import annotations
@@ -106,7 +102,7 @@ class DportRule:
 
         The name is ``<prio>-<name>.nft``, with the rule name lowercased and
         any run of non-alphanumeric characters replaced by a single
-        underscore, matching the Puppet module.
+        underscore.
         """
         return fragment_filename(self.name, self.prio)
 
@@ -171,11 +167,8 @@ class DportRule:
 class NftablesConfig:
     """The parametrisation of the nftables deployment for one host.
 
-    The values come from pyinfra host data. The attribute names match the
-    parameters of the ``pktfilter`` Puppet module, so an existing host-data
-    set keeps its meaning.
+    The settings and values come from pyinfra host data:
 
-    Attributes:
         unwalled_ifaces: Interfaces whose traffic bypasses filtering.
         accept_all_icmp: Accept every ICMP packet after a rate limit, instead
             of only the ICMP types that filtering needs.
@@ -444,8 +437,7 @@ def build_openport_rules(config: NftablesConfig) -> list[DportRule]:
     """Turn ``nftables.openports`` entries into input rules.
 
     Each entry expands to one rule per protocol it names. The rules feed the
-    ``input_new`` chain with the ``accept`` target, matching the Puppet
-    module's ``pktfilter::openports`` class.
+    ``input_new`` chain with the ``accept`` target.
 
     Args:
         config: The host configuration, whose ``openports`` entries are used.

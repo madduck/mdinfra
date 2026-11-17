@@ -1,9 +1,8 @@
 """Deployment that configures the host firewall with nftables.
 
-The deployment reproduces the ruleset that the ``pktfilter`` Puppet module
-built, rendered from Jinja templates instead of ERB. It keeps the same
-structure: a filter scaffold that dispatches on connection-tracking state, a
-set of built-in rules, and generated rules installed into ``include.d``.
+The deployment has the following structure: a filter scaffold that
+dispatches on connection-tracking state, a set of built-in rules,
+and generated rules installed into ``include.d``.
 
 The ``nftables`` argument holds the firewall settings, including the
 ``openports`` list of ports to open.
