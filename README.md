@@ -61,8 +61,8 @@ Pass `path` to read a different file:
 fingerprint = host.get_fact(Fingerprint, path="/etc/ssl/certs/mail.crt")
 ```
 
-The hash is SHA-256 by default. The module exports ready-made facts for
-SHA-256, SHA-512, MD5, and SHA-1:
+The hash is SHA-256 by default. The module exports ready-made facts for SHA-256,
+SHA-512, MD5, and SHA-1:
 
 ```python
 from mdinfra.facts.sslcert import SHA512Fingerprint
@@ -86,9 +86,8 @@ path.
 
 ## Masking systemd units
 
-The `mdinfra.operations.systemd` module provides `mask` and `unmask`
-operations. They mask a unit so that systemd cannot start it, or undo that
-masking:
+The `mdinfra.operations.systemd` module provides `mask` and `unmask` operations.
+They mask a unit so that systemd cannot start it, or undo that masking:
 
 ```python
 from mdinfra.operations import systemd
@@ -115,8 +114,8 @@ manager.
 The `mdinfra.deploys` modules group operations into deployments. A deployment
 prepares a host for a specific purpose. Deployments take configuration as
 function arguments. They do not read `host.data`. For dict arguments, omitted
-values, `None`, or empty dicts use the built-in defaults. Call a deployment
-from a deploy file:
+values, `None`, or empty dicts use the built-in defaults. Call a deployment from
+a deploy file:
 
 ```python
 from mdinfra.deploys import sshuser
@@ -124,20 +123,19 @@ from mdinfra.deploys import sshuser
 sshuser.disable_systemd_user_session()
 ```
 
-The `mdinfra.deploys.sshuser` module prepares a host for SSH user sessions.
-Its `disable_systemd_user_session` deployment masks the systemd service of the
-deployment user. As a result, systemd does not start a per-user manager for
-that user.
+The `mdinfra.deploys.sshuser` module prepares a host for SSH user sessions. Its
+`disable_systemd_user_session` deployment masks the systemd service of the
+deployment user. As a result, systemd does not start a per-user manager for that
+user.
 
-The deployment reads the user ID from the `mdinfra.facts.server.UserID` fact.
-It then masks `user@<uid>.service` through `mdinfra.operations.systemd.mask`.
-The mask operation is idempotent, so running the deployment again does
-nothing.
+The deployment reads the user ID from the `mdinfra.facts.server.UserID` fact. It
+then masks `user@<uid>.service` through `mdinfra.operations.systemd.mask`. The
+mask operation is idempotent, so running the deployment again does nothing.
 
 ### Root configuration
 
-The `mdinfra.deploys.rootconfig` module provides the `rootconfig` deployment.
-It syncs a local directory to `/root` and installs command aliases:
+The `mdinfra.deploys.rootconfig` module provides the `rootconfig` deployment. It
+syncs a local directory to `/root` and installs command aliases:
 
 ```python
 from pathlib import Path
@@ -151,9 +149,9 @@ rootconfig(
 ```
 
 Both arguments are optional. If `homedir` points to a directory, including
-through a symlink, the deployment copies its contents with `files.sync`.
-It explicitly sets `delete=False` to preserve remote files absent locally.
-If the path is missing or is not a directory, the deployment skips the sync.
+through a symlink, the deployment copies its contents with `files.sync`. It
+explicitly sets `delete=False` to preserve remote files absent locally. If the
+path is missing or is not a directory, the deployment skips the sync.
 
 Each entry in `aliases` creates a root-owned executable file in
 `/usr/local/sbin` with mode `0755`. For example, `{"ll": "ls -la"}` creates
@@ -165,9 +163,9 @@ exec ls -la "$@"
 ```
 
 Use filenames as keys and trusted shell commands as values. The deployment
-inserts command values as shell text without quoting or escaping them.
-The script passes its arguments to the command unchanged. Both operations use
-sudo. An omitted or empty alias mapping installs no scripts.
+inserts command values as shell text without quoting or escaping them. The
+script passes its arguments to the command unchanged. Both operations use sudo.
+An omitted or empty alias mapping installs no scripts.
 
 ### Firewall context
 
@@ -190,21 +188,22 @@ def configure_host() -> None:
 
 The baseline permits outgoing traffic, loopback, essential ICMP, and established
 connections. It blocks new incoming and forwarded connections except TCP port 22
-when `safety_22_hatch=True`, the default. It ignores both `local.d` and `include.d`.
-It does not load configured open ports, SSH tracking, or other service exceptions.
+when `safety_22_hatch=True`, the default. It ignores both `local.d` and
+`include.d`. It does not load configured open ports, SSH tracking, or other
+service exceptions.
 
 Set `safety_22_hatch=False` only when you have another way to access the host.
 The hatch applies to both baseline and complete policies, independently of
 `accept_incoming_ssh`. To close TCP port 22 in the complete policy, disable both
 options and omit any explicit request for that port. Pass configuration
-explicitly, for example
-`Firewall(host.data.get("nftables", {}))`. The context does not read inventory
-configuration itself.
+explicitly, for example `Firewall(host.data.get("nftables", {}))`. The context
+does not read inventory configuration itself.
 
 Each `allow_port` call registers an incoming TCP or UDP port or inclusive range.
-The optional `source` and `interface` arguments restrict the match. Use a stable,
-owner-qualified name. Repeating an identical request has no effect. Conflicting
-requests, nested contexts, re-entry, and requests outside the body raise errors.
+The optional `source` and `interface` arguments restrict the match. Use a
+stable, owner-qualified name. Repeating an identical request has no effect.
+Conflicting requests, nested contexts, re-entry, and requests outside the body
+raise errors.
 
 For sets, custom chains, and other nftables rules, register a template fragment:
 
@@ -226,26 +225,34 @@ Caller variables cannot replace those values. Use `firewall.template_context`
 when rendering helper scripts that need the same table and chain names.
 
 Fragments can extend the scaffold's `input_pre`, `input_new`, `forward_pre`,
-`forward_new`, `output_pre`, and `output_new` chains. The `_pre` chains run before
-connection-state handling. The `_new` chains handle new connections.
+`forward_new`, `output_pre`, and `output_new` chains. The `_pre` chains run
+before connection-state handling. The `_new` chains handle new connections.
 Deployments own their templates, helper scripts, and service units. The firewall
-collects their fragments without knowing which services use them.
-The read-only `firewall.enforce_entire_ruleset` property tells deployments whether
-policy application flushes tables owned by other tools.
+collects their fragments without knowing which services use them. The read-only
+`firewall.enforce_entire_ruleset` property tells deployments whether policy
+application flushes tables owned by other tools.
 
-Use `firewall.after_apply("application/restore", restore)` to register a callback
-that schedules Pyinfra operations after the complete policy applies.
+Use `firewall.after_apply("application/restore", restore)` to register a
+callback that schedules Pyinfra operations after the complete policy applies.
 The firewall calls `restore()` during finalisation, not during remote execution.
 Its operations inherit an `_if` condition that requires successful application.
 Do not replace that condition in the callback. Repeating the same name and
 callback has no effect. A different callback under the same name fails.
 
-The context owns every `*.nft` file in `/etc/nftables/include.d`. It removes files
-that the complete plan does not use. Put manually maintained rules in
+The context owns every `*.nft` file in `/etc/nftables/include.d`. It removes
+files that the complete plan does not use. Put manually maintained rules in
 `/etc/nftables/local.d`. Both directories load only in the complete policy.
-Declare every service requirement on each run. Omitting a requirement removes it.
-The standalone deployment's `enforce_include_dir` and `autoreload` switches do not
-change the context's ownership or its two mandatory policy applications.
+Declare every service requirement on each run. Omitting a requirement removes
+it. The standalone deployment's `enforce_include_dir` and `autoreload` switches
+do not change the context's ownership or its two mandatory policy applications.
+
+Finalisation writes the complete-policy files in one Pyinfra operation named
+`Write the complete firewall configuration`. Each file keeps its own content
+comparison, ownership, permissions, and `--diff` output. Dry runs render every
+file and show all file diffs. Unchanged files are not uploaded. A failed write
+stops the batch and prevents complete-policy application and callbacks. Earlier
+writes remain on disk. Baseline and service-unit writes remain separate from
+this batch, as do policy validation and application.
 
 The host stores the scaffold once, in `/etc/nftables/baseline.nft`. With default
 settings, `/etc/nftables/ruleset.nft` contains only these nftables includes:
@@ -275,21 +282,21 @@ target before loading the firewall.
 A failed operation, including an ignored service error, prevents final
 application. After a failure following baseline activation, the baseline remains
 selected until the next successful deployment or reboot. A Python exception in
-the body prevents finalisation. It does not undo previously scheduled operations.
+the body prevents finalisation. It does not undo previously scheduled
+operations.
 
 Every run temporarily removes service exceptions, even when all files match.
-Expect interruptions to new service connections and guest forwarding. Both policy
-applications still execute on an otherwise unchanged run. Stopping the systemd
-unit leaves the current firewall active.
+Expect interruptions to new service connections and guest forwarding. Both
+policy applications still execute on an otherwise unchanged run. Stopping the
+systemd unit leaves the current firewall active.
 
 ### nftables firewall
 
-The `mdinfra.deploys.nftables` module manages the host firewall with
-nftables. Its `ensure` deployment installs the `nftables` package, writes the
-ruleset, and installs and starts a systemd unit that loads the ruleset before
-the network comes up. The standalone deployment uses the same baseline and
-include wrapper, and selects `/etc/nftables/ruleset.nft` through
-`/run/nftables/active.nft`.
+The `mdinfra.deploys.nftables` module manages the host firewall with nftables.
+Its `ensure` deployment installs the `nftables` package, writes the ruleset, and
+installs and starts a systemd unit that loads the ruleset before the network
+comes up. The standalone deployment uses the same baseline and include wrapper,
+and selects `/etc/nftables/ruleset.nft` through `/run/nftables/active.nft`.
 
 Move full-scaffold template overrides from `templates/nftables/ruleset.j2` to
 `templates/nftables/baseline.j2`. Keep wrapper overrides in `ruleset.j2` and use
@@ -298,11 +305,11 @@ nftables includes to load the baseline and rule directories.
 The deployment renders files with pyinfra’s `files.template` operation. The
 Jinja loader searches `./templates` before the package templates. The deployment
 uses `mdinfra.util.get_template_path` to resolve the path passed to
-`files.template`, because pyinfra opens file paths without the loader.
-Jinja uses the same loader for imports and includes.
-The operation trims whitespace around Jinja blocks and preserves trailing
-newlines. The operation reports file changes to control service restarts.
-A change to the service unit also triggers a systemd daemon reload.
+`files.template`, because pyinfra opens file paths without the loader. Jinja
+uses the same loader for imports and includes. The operation trims whitespace
+around Jinja blocks and preserves trailing newlines. The operation reports file
+changes to control service restarts. A change to the service unit also triggers
+a systemd daemon reload.
 
 ```python
 from mdinfra.deploys import nftables
@@ -310,8 +317,8 @@ from mdinfra.deploys import nftables
 nftables.ensure(nftables={"openports": ["22/tcp SSH", "443/tcp HTTPS"]})
 ```
 
-If existing deploy files rely on host data, update each call to pass the relevant
-dict. Calls without arguments use defaults even when host data contain
+If existing deploy files rely on host data, update each call to pass the
+relevant dict. Calls without arguments use defaults even when host data contain
 configuration. Pass the mapping from your deploy file. You choose its path:
 
 ```python
@@ -327,6 +334,7 @@ The ruleset is structured as follows: filter table with `input`, `output`, and
 
 The `nftables` argument holds the firewall settings:
 
+<!-- prettier-ignore -->
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `unwalled_ifaces` | `["lo"]` | Interfaces that bypass filtering. |
@@ -345,13 +353,12 @@ The `nftables` argument holds the firewall settings:
 | `boot_enabled` | `true` | Enable the unit at boot. |
 | `table_name` | `"filter"` | The name of the managed table. |
 
-Set `accept_incoming_proto41` to `true` to accept IPv6-in-IP from any
-source, or to a source address or network to restrict it. Set
-`enforce_entire_ruleset` to `true` to flush the whole ruleset on reload
-instead of only the managed table.
+Set `accept_incoming_proto41` to `true` to accept IPv6-in-IP from any source, or
+to a source address or network to restrict it. Set `enforce_entire_ruleset` to
+`true` to flush the whole ruleset on reload instead of only the managed table.
 
-By default, the deployment preserves files in `/etc/nftables/include.d` that
-it does not install. Set `enforce_include_dir` to `true` to remove unmanaged
+By default, the deployment preserves files in `/etc/nftables/include.d` that it
+does not install. Set `enforce_include_dir` to `true` to remove unmanaged
 `*.nft` files from that directory. This also removes rules installed by other
 deployments. Without enforcement, rules remain after their configuration entries
 are removed or disabled. Remove those include files manually if needed.
@@ -378,8 +385,8 @@ nftables.ensure(
 
 The `mdinfra.deploys.mosh` module installs Mosh. If you pass an open firewall
 context, it registers its UDP range. It does not write or apply firewall
-configuration. Omit `firewall` or pass `None` to install Mosh without registering
-firewall requirements.
+configuration. Omit `firewall` or pass `None` to install Mosh without
+registering firewall requirements.
 
 ```python
 from mdinfra.deploys import mosh, syncthing
@@ -390,20 +397,20 @@ with Firewall() as firewall:
     syncthing.ensure(firewall=firewall)
 ```
 
-Mosh defaults to `portrange=(60000, 61000)` and
-`require_ssh_connection=True`. The Mosh deployment owns the IPv4 and IPv6
-`recent_ssh_connections` sets and the rules that populate them. The rules record
-client sources from established inbound TCP/22 connections, not initial SYN
-packets. They match only the connection's original direction. Tracking runs in
-`input_pre`, before the firewall accepts established traffic. Entries expire
-30 seconds after the last matching packet. A completed TCP connection does not
-prove a successful SSH login. The tracking rules do not accept SSH traffic.
-`accept_incoming_ssh` controls the built-in SSH accept rule independently.
+Mosh defaults to `portrange=(60000, 61000)` and `require_ssh_connection=True`.
+The Mosh deployment owns the IPv4 and IPv6 `recent_ssh_connections` sets and the
+rules that populate them. The rules record client sources from established
+inbound TCP/22 connections, not initial SYN packets. They match only the
+connection's original direction. Tracking runs in `input_pre`, before the
+firewall accepts established traffic. Entries expire 30 seconds after the last
+matching packet. A completed TCP connection does not prove a successful SSH
+login. The tracking rules do not accept SSH traffic. `accept_incoming_ssh`
+controls the built-in SSH accept rule independently.
 
-Set `require_ssh_connection=False` to accept the UDP range from any source.
-This omits the tracking sets and rules. Use matching ports when starting Mosh
-sessions. The deployment does not configure the Mosh server.
-The firewall applies all service requirements together on exit.
+Set `require_ssh_connection=False` to accept the UDP range from any source. This
+omits the tracking sets and rules. Use matching ports when starting Mosh
+sessions. The deployment does not configure the Mosh server. The firewall
+applies all service requirements together on exit.
 
 Replace the old `table_name` and `input_chain_name` arguments with
 `firewall=firewall`. Configure the table once on the context. Keep local Mosh
@@ -415,19 +422,19 @@ and input chain. Mosh supplies the range and source restriction.
 
 The `mdinfra.deploys.syncthing` module installs Syncthing. If you pass
 `firewall=firewall` inside an open context, it registers TCP port 22000 for
-synchronisation and UDP port 21027 for local discovery. Both ports apply to
-IPv4 and IPv6. Omit `firewall` or pass `None` to install Syncthing without
+synchronisation and UDP port 21027 for local discovery. Both ports apply to IPv4
+and IPv6. Omit `firewall` or pass `None` to install Syncthing without
 registering firewall requirements. It does not manage a Syncthing service.
 
 The firewall provider renders these requests with its standard port template.
 
 ### libvirt daemon
 
-The `mdinfra.deploys.libvirt` module installs libvirt with its network
-and nwfilter drivers, plus `libvirt-clients` for network queries with `virsh`.
-Its `ensure_daemon` deployment selects the nftables backend in
-`/etc/libvirt/network.conf` and `/etc/libvirt/nwfilter.conf`.
-It preserves other configuration in both files.
+The `mdinfra.deploys.libvirt` module installs libvirt with its network and
+nwfilter drivers, plus `libvirt-clients` for network queries with `virsh`. Its
+`ensure_daemon` deployment selects the nftables backend in
+`/etc/libvirt/network.conf` and `/etc/libvirt/nwfilter.conf`. It preserves other
+configuration in both files.
 
 ```python
 from pyinfra import host
@@ -463,8 +470,8 @@ The libvirt deployment owns five integration templates under
 - `libvirt-nftables-restore.service.j2` installs
   `/etc/systemd/system/libvirt-nftables-restore.service`.
 
-Keep local overrides for all libvirt templates in `templates/libvirt`.
-Move overrides from `templates/nftables/libvirt` back to that directory.
+Keep local overrides for all libvirt templates in `templates/libvirt`. Move
+overrides from `templates/nftables/libvirt` back to that directory.
 
 The deployment links `/etc/libvirt/hooks/network` to `libvirt-hook.sh` in the
 same directory. It replaces an existing link if the target differs. If the path
@@ -474,7 +481,8 @@ into a helper in `/etc/libvirt/hooks/network.d`.
 
 The deployment adds a managed block at the top of `/etc/default/libvirt-guests`
 to source `/etc/default/libvirt-guests.local`. It preserves the rest of the main
-file. Assignments later in the main file take precedence over the local defaults.
+file. Assignments later in the main file take precedence over the local
+defaults.
 
 Set `libvirt.libvirt-guests.defaults` to a mapping of shell variable names to
 values:
@@ -496,49 +504,50 @@ libvirt.ensure_daemon(
 
 The template writes one assignment per entry. It converts values to strings and
 quotes them for the shell. Values are literal text, so shell variables and
-commands in values do not expand. Use valid shell variable names as keys.
-An omitted or empty mapping produces a local file without assignments.
-The deployment installs this file as `root:root` with mode `0644`.
+commands in values do not expand. Use valid shell variable names as keys. An
+omitted or empty mapping produces a local file without assignments. The
+deployment installs this file as `root:root` with mode `0644`.
 
 The dispatcher and network hook are executable. The helper has no `.sh`
-extension because `run-parts` skips filenames that contain dots.
-The dispatcher passes libvirt's arguments and network XML to each helper.
-The network hook adds the bridge to the `libvirt_ifaces` set on `started` and
-removes it on `stopped`. The forwarding rules delegate traffic on these
-interfaces to libvirt's own firewall rules.
+extension because `run-parts` skips filenames that contain dots. The dispatcher
+passes libvirt's arguments and network XML to each helper. The network hook adds
+the bridge to the `libvirt_ifaces` set on `started` and removes it on `stopped`.
+The forwarding rules delegate traffic on these interfaces to libvirt's own
+firewall rules.
 
-The deployment uses the firewall's rendering context for both rules and
-runtime hooks. Replace the old `table_name` and `input_chain_name` arguments with
+The deployment uses the firewall's rendering context for both rules and runtime
+hooks. Replace the old `table_name` and `input_chain_name` arguments with
 `firewall=firewall`. Configure the table once through
-`Firewall({"table_name": "firewall"})`. Include-directory enforcement cannot remove
-a registered libvirt rule. If you remove the registration, the next complete
-plan removes its rule.
+`Firewall({"table_name": "firewall"})`. Include-directory enforcement cannot
+remove a registered libvirt rule. If you remove the registration, the next
+complete plan removes its rule.
 
 The systemd drop-in orders nftables before `libvirtd.service` and starts
 `libvirt-nftables-restore.service` after nftables starts. The restoration
 service also restarts when nftables restarts. `ReloadPropagatedFrom=` forwards
-nftables reloads to the restoration service. Its `After=` ordering makes recovery
-run after the firewall loads. This separate service avoids waiting for libvirt
-from within nftables startup.
+nftables reloads to the restoration service. Its `After=` ordering makes
+recovery run after the firewall loads. This separate service avoids waiting for
+libvirt from within nftables startup.
 
 If `nftables.enforce_entire_ruleset` is `true`, the restoration service runs
 `systemctl restart libvirtd.service` before bridge restoration. A daemon reload
 keeps libvirt’s cached global-chain state and cannot rebuild deleted tables.
 Restarting the daemon clears that cache and rebuilds rules for active networks.
-The restoration service waits for the restart before restoring bridge membership.
+The restoration service waits for the restart before restoring bridge
+membership.
 
 It does this on both start and reload. The post-apply callback restarts the same
-restoration service after the complete policy applies.
-If the setting is `false`, recovery only restores bridge membership.
+restoration service after the complete policy applies. If the setting is
+`false`, recovery only restores bridge membership.
 
-The libvirt deployment owns this automation. The firewall unit does not refer
-to libvirt, and the firewall context only exposes the full-flush setting.
+The libvirt deployment owns this automation. The firewall unit does not refer to
+libvirt, and the firewall context only exposes the full-flush setting.
 
 The restoration script connects to `network:///system` with `virsh` and reads
 live XML for each active network. It calls only `integration-with-nft` with
 `started begin -`, not the dispatcher or other network hooks. The script does
-not reload or restart libvirt or its networks. The restoration service owns
-the conditional daemon restart, not the script. Guest traffic can be interrupted
+not reload or restart libvirt or its networks. The restoration service owns the
+conditional daemon restart, not the script. Guest traffic can be interrupted
 between the firewall load and recovery.
 
 The initial interface set is empty. Set `libvirt.daemon.bridge_interfaces` to
@@ -556,27 +565,27 @@ hosts = [
 The context explicitly starts or restarts bridge restoration after successful
 application of the complete policy. Other direct loads with `nft -f` do not
 trigger it. After such a load, run
-`systemctl restart libvirt-nftables-restore.service` to run recovery.
-A failed daemon restart or query marks the restoration service as failed.
-The existing network helper logs nft failures without blocking libvirt.
-Running `/usr/local/sbin/restore-nftables` alone restores only `libvirt_ifaces`,
-not libvirt’s own firewall tables.
+`systemctl restart libvirt-nftables-restore.service` to run recovery. A failed
+daemon restart or query marks the restoration service as failed. The existing
+network helper logs nft failures without blocking libvirt. Running
+`/usr/local/sbin/restore-nftables` alone restores only `libvirt_ifaces`, not
+libvirt’s own firewall tables.
 
 The restoration service does not require `libvirtd.service` through `Requires=`.
 That dependency can stop the restoration service when it restarts the daemon.
 The restart command starts libvirtd if it is inactive and waits for it to start.
 This integration targets monolithic `libvirtd.service`, not modular
-`virtnetworkd.service` installations. Guest networks are not stopped or restarted.
-Use `enforce_entire_ruleset = False` to preserve libvirt’s tables and avoid
-restarting the daemon after firewall application.
+`virtnetworkd.service` installations. Guest networks are not stopped or
+restarted. Use `enforce_entire_ruleset = False` to preserve libvirt’s tables and
+avoid restarting the daemon after firewall application.
 
-The libvirt deployment reloads systemd when either integration unit changes.
-It registers a post-apply callback to run the same recovery after policy application.
-Without full-ruleset enforcement, existing daemons can need a maintenance restart
-to activate the selected backend and discover new hooks.
-The baseline temporarily blocks new forwarded connections. The final policy
-restores active bridge membership without restarting guest networks.
-Service restarts and firewall changes can interrupt guest traffic.
+The libvirt deployment reloads systemd when either integration unit changes. It
+registers a post-apply callback to run the same recovery after policy
+application. Without full-ruleset enforcement, existing daemons can need a
+maintenance restart to activate the selected backend and discover new hooks. The
+baseline temporarily blocks new forwarded connections. The final policy restores
+active bridge membership without restarting guest networks. Service restarts and
+firewall changes can interrupt guest traffic.
 
 ## Legalese
 

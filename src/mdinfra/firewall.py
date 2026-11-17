@@ -25,6 +25,7 @@ from .nftables import (
     fragment_filename,
     managed_files,
 )
+from .operations.nftables import write_files
 
 
 class Firewall:
@@ -37,6 +38,8 @@ class Firewall:
     The complete policy includes the baseline at load time.
     ``/run/nftables/active.nft`` selects the baseline until the complete policy
     applies successfully. A reboot resets the selector to the complete policy.
+    Complete-policy files share one write operation, with per-file comparisons
+    and diffs. Baseline writes and policy applications remain separate.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -287,13 +290,17 @@ class Firewall:
                     + f": {fragment.path!r}"
                 )
             planned[fragment.path] = fragment
-        paths: set[str] = set()
-        for path, managed in sorted(planned.items()):
-            if path in (SERVICE_FILE, f"{NFTABLES_DIR}/baseline.nft"):
-                continue
-            paths.add(path)
-            _write(managed)
-        _remove_stale(paths)
+        complete = tuple(
+            managed
+            for path, managed in sorted(planned.items())
+            if path not in (SERVICE_FILE, f"{NFTABLES_DIR}/baseline.nft")
+        )
+        write_files(
+            name=_("Write the complete firewall configuration"),
+            managed_files=complete,
+            _sudo=True,
+        )
+        _remove_stale({managed.path for managed in complete})
         deployment_host = self._host
 
         def successful() -> bool:

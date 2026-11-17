@@ -16,6 +16,7 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.context import ctx_host
+from pyinfra.operations import server
 
 from mdinfra.firewall import Firewall
 
@@ -85,6 +86,62 @@ def test_requests_validate_lifecycle_protocol_and_ranges(state: State) -> None:
 
     add_deploy(state, deploy)
     run_ops(state)
+
+
+@pytest.mark.parametrize("failure", ["upload", "permissions"])
+def test_failed_batch_stops_writes_and_keeps_baseline(
+    state: State, host: Host, failure: str
+) -> None:
+    """A partial batch failure cannot apply the policy or run callbacks."""
+    broken = "/etc/nftables/include.d/50-broken.nft"
+    uploads: list[str] = []
+    original_upload = FakeConnector.put_file
+    original_run = FakeConnector.run_shell_command
+
+    def upload(
+        self: FakeConnector, filename: Any, remote_filename: str, **kwargs: Any
+    ) -> bool:
+        uploads.append(remote_filename)
+        if failure == "upload" and remote_filename == broken:
+            return False
+        return original_upload(self, filename, remote_filename, **kwargs)
+
+    def run(self: FakeConnector, command: Any, **kwargs: Any) -> Any:
+        success, output = original_run(self, command, **kwargs)
+        failed = failure == "permissions" and str(command) == f"chmod 660 {broken}"
+        return (False if failed else success), output
+
+    def restore() -> None:
+        server.shell(commands="restore-after-batch")
+
+    def deploy() -> None:
+        with Firewall() as firewall:
+            firewall.allow_port("broken", port=443, protocol="tcp")
+            firewall.allow_port("later", port=8443, protocol="tcp")
+            firewall.after_apply("restore", restore)
+
+    with (
+        patch.object(FakeConnector, "put_file", upload),
+        patch.object(FakeConnector, "run_shell_command", run),
+    ):
+        add_deploy(state, deploy)
+        with pytest.raises(PyinfraError, match="No hosts remaining"):
+            run_ops(state)
+    assert "/etc/nftables/include.d/00-accounting.nft" in uploads
+    assert broken in uploads
+    assert "/etc/nftables/include.d/50-later.nft" not in uploads
+    assert "/etc/nftables/ruleset.nft" not in uploads
+    commands = cast(FakeConnector, host.connector).executed_commands
+    assert state.results[host].error_ops == 1
+    assert "restore-after-batch" not in commands
+    assert "/usr/sbin/nft -f /etc/nftables/ruleset.nft" not in commands
+    assert any(
+        command.startswith("ln -sfn /etc/nftables/baseline.nft ")
+        for command in commands
+    )
+    assert not any(
+        command.startswith("ln -sfn /etc/nftables/ruleset.nft ") for command in commands
+    )
 
 
 @pytest.mark.parametrize(

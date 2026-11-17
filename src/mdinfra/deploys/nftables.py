@@ -28,7 +28,7 @@ from ..nftables import (
     build_openport_rules,
     managed_files,
 )
-from ..util import get_template_loader, get_template_path
+from ..operations.nftables import _template_arguments
 
 #: The managed nftables directories, with their group and mode.
 _DIRECTORIES: tuple[tuple[str, str, str], ...] = (
@@ -117,22 +117,10 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
 
 def _write(managed: ManagedFile) -> OperationMeta:
     """Schedule a template write with the shared loader and file metadata."""
-    # pyinfra opens src without consulting the Jinja loader.
     return files.template(
         name=f"Write {managed.path}",
-        src=get_template_path(managed.template),
-        dest=managed.path,
-        user=managed.user,
-        group=managed.group,
-        mode=managed.mode,
-        create_remote_dir=False,
-        jinja_env_kwargs={
-            "loader": get_template_loader(),
-            "autoescape": False,
-            "trim_blocks": True,
-            "lstrip_blocks": True,
-        },
         _sudo=True,
+        **_template_arguments(managed),
         **managed.context,
     )
 
