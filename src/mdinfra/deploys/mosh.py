@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ..firewall import Firewall
 
 
-@deploy()
+@deploy("mosh")
 def ensure(
     firewall: Firewall | None = None,
     require_ssh_connection: bool = True,
