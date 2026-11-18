@@ -8,7 +8,7 @@ from pyinfra.api.deploy import deploy
 from pyinfra.operations import files
 
 
-@deploy()
+@deploy("rootconfig")
 def ensure(
     homedir: Path | None = None, aliases: Mapping[str, str] | None = None
 ) -> None:
