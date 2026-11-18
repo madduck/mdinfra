@@ -76,7 +76,7 @@ The fact returns `None` when the file is missing or holds no certificate. The
 file is read through pyinfra's `FileContents` fact, so the result is cached per
 path.
 
-## Masking systemd units
+## Systemd operations
 
 The `mdinfra.operations.systemd` module provides `mask` and `unmask` operations.
 They mask a unit so that systemd cannot start it, or undo that masking:
@@ -100,6 +100,10 @@ Both operations are idempotent: they check the unit with the
 `systemctl unmask` command only when the unit's state does not match. Pass
 `user_mode=True` to act on the per-user systemd manager instead of the system
 manager.
+
+Use `systemd.reload_if_changed` after operations that write system units or
+files that change their settings. Pass the results of those operations and a
+`name` for the reload. The reload runs with sudo only if a write changes a file.
 
 ## Managed files
 

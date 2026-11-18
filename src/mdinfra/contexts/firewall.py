@@ -23,6 +23,7 @@ from ..nftables import (
     port_range,
 )
 from ..operations.nftables import install_support, no_failed_operations, remove_stale
+from ..operations.systemd import reload_if_changed
 from ..operations.templates import write_files, write_template
 from ..util import ManagedFile
 from ._base import DeployContext
@@ -187,9 +188,7 @@ class Firewall(DeployContext[ManagedFile]):
         write_template(baseline, sudo=True, trim=True)
         write_template(helper, sudo=True, trim=True)
         unit = write_template(unit_file, sudo=True, trim=True)
-        systemd.daemon_reload(
-            name="Load the firewall unit", _if=any_changed(unit), _sudo=True
-        )
+        reload_if_changed(unit, name="Load the firewall unit")
         write_files(
             name=_("Write the complete firewall configuration"),
             managed_files=complete,

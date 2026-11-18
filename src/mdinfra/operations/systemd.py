@@ -5,11 +5,26 @@ from __future__ import annotations
 from collections.abc import Generator
 
 from pyinfra.api.command import QuoteString, StringCommand
-from pyinfra.api.operation import operation
+from pyinfra.api.operation import OperationMeta, operation
 from pyinfra.context import host
 from pyinfra.facts.systemd import _make_systemctl_cmd
+from pyinfra.operations import systemd
+from pyinfra.operations.util import any_changed
 
 from ..facts.systemd import Enabled
+
+
+def reload_if_changed(*unit_writes: OperationMeta, name: str) -> OperationMeta:
+    """Reload the system manager with sudo if any unit write changes a file.
+
+    Args:
+        *unit_writes: Metadata returned by the operations that install the units.
+        name: Operation label for the reload.
+
+    Returns:
+        Pyinfra metadata for the conditional reload.
+    """
+    return systemd.daemon_reload(name=name, _if=any_changed(*unit_writes), _sudo=True)
 
 
 def _mask_cmd(

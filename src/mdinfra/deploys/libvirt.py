@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, Any
 from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import OperationMeta
 from pyinfra.operations import apt, files, systemd
-from pyinfra.operations.util import any_changed
 
 from ..operations.files import ensure_directory
+from ..operations.systemd import reload_if_changed
 from ..operations.templates import write_template
 from ..util import ManagedFile
 
@@ -147,11 +147,7 @@ def _install_firewall_integration(firewall: Firewall) -> None:
         )
         if path.endswith((".service", ".conf")):
             units.append(result)
-    systemd.daemon_reload(
-        name="Load the libvirt firewall integration units",
-        _if=any_changed(*units),
-        _sudo=True,
-    )
+    reload_if_changed(*units, name="Load the libvirt firewall integration units")
 
 
 def _restore_bridges() -> None:

@@ -12,6 +12,7 @@ from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
+from pyinfra.operations import server
 
 from mdinfra.operations import systemd
 
@@ -144,3 +145,27 @@ def test_mask_uses_user_mode() -> None:
     masks = _masks(state)
     assert len(masks) == 1
     assert "systemctl --user mask" in masks[0]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_reload_if_changed_waits_for_the_unit_writes(changed: bool) -> None:
+    """Reload once if any of the writes changes, and then only after the writes."""
+    state = _state({})
+
+    def deploy() -> None:
+        first = server.shell(commands="write-first-unit", _if=lambda: False)
+        second = server.shell(commands="write-second-unit", _if=lambda: changed)
+        systemd.reload_if_changed(first, second, name="Load example units")
+
+    add_deploy(state, deploy)
+    run_ops(state)
+
+    commands = _commands(state)
+    deploy_commands = [
+        cmd
+        for cmd in commands
+        if cmd.startswith("write-") or cmd == "systemctl daemon-reload"
+    ]
+    assert deploy_commands == (
+        ["write-second-unit", "systemctl daemon-reload"] if changed else []
+    )
