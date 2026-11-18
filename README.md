@@ -1,8 +1,6 @@
 # madduck's resources for pyinfra
 
-This module provides resources for use with [pyinfra](https://pyinfra.com).
-
-It's all work-in-progress, expect more resources and docs soon.
+Facts, operations, and deployments for [pyinfra](https://pyinfra.com).
 
 ## Hostnames
 
@@ -16,9 +14,6 @@ from mdinfra.facts.server import Hostname
 short = host.get_fact(Hostname)
 fqdn = host.get_fact(Hostname, fqdn=True)
 ```
-
-The fact replaces pyinfra's own `Hostname` fact, which cannot return the
-fully-qualified domain name.
 
 ## User IDs
 
@@ -37,9 +32,6 @@ Pass `username` to look up a different user:
 ```python
 uid = host.get_fact(UserID, username="www-data")
 ```
-
-The fact complements pyinfra's own `User` fact, which returns the user's name
-rather than the numeric ID.
 
 ## TLS certificate fingerprints
 
@@ -263,8 +255,8 @@ stops the batch and prevents complete-policy application and callbacks. Earlier
 writes remain on disk. Baseline and service-unit writes remain separate from
 this batch, as do policy validation and application.
 
-The host stores the scaffold once, in `/etc/nftables/baseline.nft`. With default
-settings, `/etc/nftables/ruleset.nft` contains only these nftables includes:
+The editable configuration defines the scaffold in `/etc/nftables/baseline.nft`.
+With default settings, `/etc/nftables/ruleset.nft` contains only these includes:
 
 ```nft
 include "./baseline.nft"
@@ -291,11 +283,10 @@ complete snapshot that nftables accepted, or the baseline if none exists. A
 Python exception in the context body prevents finalisation. It does not undo
 previously scheduled operations.
 
-For local rules and template overrides, use `./` include paths relative to the
-policy root. Keep included files under `local.d` or `include.d`. Replace old
-absolute includes such as `/etc/nftables/baseline.nft` with `./baseline.nft`. An
-absolute include outside the snapshot still reads its original file, so it can
-change what the service loads after reboot. Keep the baseline self-contained.
+Use `./` include paths relative to the policy root. Keep included files under
+`local.d` or `include.d` so the snapshot captures them. An absolute include can
+read a file outside the snapshot and change what the service loads after reboot.
+Keep the baseline self-contained.
 
 Every run temporarily removes service exceptions, even when all files match.
 Expect interruptions to new service connections and guest forwarding. Both
@@ -314,16 +305,15 @@ unit to apply. An unchanged deploy compares the draft with the last accepted
 snapshot, so the deploy can retry a previous failure even when no file needs
 rewriting.
 
-Move full-scaffold template overrides from `templates/nftables/ruleset.j2` to
-`templates/nftables/baseline.j2`. Keep wrapper overrides in `ruleset.j2` and use
-nftables includes to load the baseline and rule directories.
+Override `templates/nftables/baseline.j2` to change the scaffold. Override
+`templates/nftables/ruleset.j2` to change the complete policy wrapper. The
+wrapper includes the baseline and the rule directories.
 
-The deployment writes templates with Pyinfra's `files.template` operation, as do
-libvirt and MOTD. The shared adapter resolves the source path and uses the same
-Jinja loader for imports and includes. It searches `./templates` before the
-package templates. nftables trims whitespace around Jinja blocks and preserves
-trailing newlines. The operation reports file changes to control service
-restarts. A change to the service unit also triggers a systemd daemon reload.
+For templates, Jinja searches `./templates` before the package templates. It
+uses the same search order for imports and includes. nftables trims whitespace
+around Jinja blocks and keeps trailing newlines. File changes can trigger a
+service restart. A change to the service unit also triggers a systemd daemon
+reload.
 
 ```python
 from mdinfra.deploys import nftables
@@ -331,15 +321,13 @@ from mdinfra.deploys import nftables
 nftables.ensure(nftables={"openports": ["22/tcp SSH", "443/tcp HTTPS"]})
 ```
 
-If existing deploy files rely on host data, update each call to pass the
-relevant dict. Calls without arguments use defaults even when host data contain
-configuration. Pass the mapping from your deploy file. You choose its path:
+To use firewall settings from the inventory, pass them explicitly:
 
 ```python
 from pyinfra import host
 from mdinfra.deploys import nftables
 
-nftables.ensure(nftables=host.data.nftables)
+nftables.ensure(nftables=host.data.get("nftables", {}))
 ```
 
 The ruleset is structured as follows: filter table with `input`, `output`, and
@@ -392,10 +380,6 @@ ports from 1 to 65535. For a range, use `8000:8010` or `8000-8010`. IPv4 and
 IPv6 rules use separate files and match packets in the same `inet` table.
 Entries that produce the same filename are rejected.
 
-When updating an existing standalone deploy, remove old family-specific includes
-or enable `enforce_include_dir` for the migration. The standalone mode preserves
-old filenames by default.
-
 For example:
 
 ```python
@@ -411,26 +395,6 @@ nftables.ensure(
     },
 )
 ```
-
-### Validate firewall recovery on a disposable host
-
-Use a Debian guest with a console and a snapshot you can restore. Do not run
-this check on a production host. Deploy with `Firewall` and an explicit port
-request. Verify that `nft list ruleset` shows the request and that
-`/var/lib/mdinfra-nftables/current` points to a policy snapshot.
-
-Add an invalid rule to `local.d` and run the same deploy again. The deploy must
-fail, and the snapshot link must not change. Before reboot, restart nftables and
-check that it still loads the baseline. Reboot through the console. The service
-must load the previous complete policy, including the port request. Remove the
-invalid rule and check that the next deploy succeeds.
-
-For timing, run the same deployment again without changes. Time the whole
-command. To measure the baseline window, schedule
-`logger -t mdinfra-timing baseline` as the first operation inside the context.
-Schedule `logger -t mdinfra-timing complete` from an `after_apply` callback.
-Compare the timestamps with `journalctl -t mdinfra-timing -o short-monotonic`.
-Repeat on the same guest with the same configuration.
 
 ### Mosh
 
@@ -463,11 +427,9 @@ omits the tracking sets and rules. Use matching ports when starting Mosh
 sessions. The deployment does not configure the Mosh server. The firewall
 applies all service requirements together on exit.
 
-Replace the old `table_name` and `input_chain_name` arguments with
-`firewall=firewall`. Configure the table once on the context. Keep local Mosh
-rule overrides in `templates/mosh/rule.j2`. Move overrides from
-`templates/nftables/mosh.j2` back to that path. The firewall supplies the table
-and input chain. Mosh supplies the range and source restriction.
+Override `templates/mosh/rule.j2` to change the Mosh rules. The firewall context
+supplies the table and input chain. Mosh supplies the port range and source
+restriction.
 
 ### Syncthing
 
@@ -496,17 +458,10 @@ with Firewall(host.data.get("nftables", {})) as firewall:
     libvirt.ensure_daemon(host.data.get("libvirt", {}), firewall=firewall)
 ```
 
-Pass the `libvirt` configuration dictionary explicitly. The deployment does not
-read host data or import the nftables configuration model. Move settings from
-`libvirt_daemon` into `libvirt.daemon`. Keep guest defaults under
-`libvirt.libvirt-guests.defaults`.
-
-The deployment installs the generic hook dispatcher and guest defaults from
-`src/mdinfra/templates/libvirt`. If you pass an open firewall context, it
-registers guest-bridge requirements. Omit `firewall` or pass `None` to skip this
-registration and the libvirt-specific rules, hooks, and restoration units.
-Package installation, backend selection, the generic dispatcher, and guest
-defaults stay unchanged. The deployment does not receive table or chain names.
+Pass the `libvirt` configuration dictionary explicitly. The deployment installs
+the hook dispatcher and guest defaults with or without a firewall context. If
+you pass an open context, it registers guest-bridge requirements and installs
+the firewall hooks and restoration units.
 
 The libvirt deployment owns five integration templates under
 `src/mdinfra/templates/libvirt`:
@@ -521,14 +476,11 @@ The libvirt deployment owns five integration templates under
 - `libvirt-nftables-restore.service.j2` installs
   `/etc/systemd/system/libvirt-nftables-restore.service`.
 
-Keep local overrides for all libvirt templates in `templates/libvirt`. Move
-overrides from `templates/nftables/libvirt` back to that directory.
+Put local overrides for libvirt templates in `templates/libvirt`.
 
 The deployment links `/etc/libvirt/hooks/network` to `libvirt-hook.sh` in the
-same directory. It replaces an existing link if the target differs. If the path
-exists but is not a link, deployment preparation fails and leaves it unchanged.
-Move an existing hook file aside before deployment, then merge any custom logic
-into a helper in `/etc/libvirt/hooks/network.d`.
+same directory. It fails if the path exists and is not a symbolic link. Put
+custom network hooks in `/etc/libvirt/hooks/network.d`.
 
 The deployment adds a managed block at the top of `/etc/default/libvirt-guests`
 to source `/etc/default/libvirt-guests.local`. It preserves the rest of the main
@@ -566,12 +518,10 @@ the bridge to the `libvirt_ifaces` set on `started` and removes it on `stopped`.
 The forwarding rules delegate traffic on these interfaces to libvirt's own
 firewall rules.
 
-The deployment uses the firewall's rendering context for both rules and runtime
-hooks. Replace the old `table_name` and `input_chain_name` arguments with
-`firewall=firewall`. Configure the table once through
-`Firewall({"table_name": "firewall"})`. Include-directory enforcement cannot
-remove a registered libvirt rule. If you remove the registration, the next
-complete plan removes its rule.
+The firewall context supplies the table and input chain for both rules and
+runtime hooks. For example, set the table with
+`Firewall({"table_name": "firewall"})`. The complete plan keeps the libvirt rule
+only while the deployment registers it.
 
 The systemd drop-in orders nftables before `libvirtd.service` and starts
 `libvirt-nftables-restore.service` after nftables starts. The restoration
@@ -613,12 +563,10 @@ hosts = [
 ]
 ```
 
-The context explicitly starts or restarts bridge restoration after successful
-application of the complete policy. Other direct loads with `nft -f` do not
-trigger it. After such a load, run
-`systemctl restart libvirt-nftables-restore.service` to run recovery. A failed
-daemon restart or query marks the restoration service as failed. The existing
-network helper logs nft failures without blocking libvirt. Running
+A direct load with `nft -f` does not trigger bridge restoration. After such a
+load, run `systemctl restart libvirt-nftables-restore.service` to restore the
+bridges. A failed daemon restart or query marks the restoration service as
+failed. The network helper logs nft failures without blocking libvirt. Running
 `/usr/local/sbin/restore-nftables` alone restores only `libvirt_ifaces`, not
 libvirt’s own firewall tables.
 
@@ -630,12 +578,11 @@ This integration targets monolithic `libvirtd.service`, not modular
 restarted. Use `enforce_entire_ruleset = False` to preserve libvirt’s tables and
 avoid restarting the daemon after firewall application.
 
-The libvirt deployment reloads systemd when either integration unit changes. It
-registers a post-apply callback to run the same recovery after policy
-application. Without full-ruleset enforcement, existing daemons can need a
-maintenance restart to activate the selected backend and discover new hooks. The
-baseline temporarily blocks new forwarded connections. The final policy restores
-active bridge membership without restarting guest networks. Service restarts and
+The deployment reloads systemd when either integration unit changes. If libvirt
+runs when the deployment changes its backend or installs hooks, restart the
+daemon during a maintenance window to activate them. With full-ruleset
+enforcement, the restoration service restarts the daemon as part of recovery.
+The baseline temporarily blocks new forwarded connections. Service restarts and
 firewall changes can interrupt guest traffic.
 
 ## Legalese
