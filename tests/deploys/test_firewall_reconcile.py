@@ -12,7 +12,8 @@ from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.firewall import Firewall
 
-from .test_nftables import _commands, _state
+from .nftables_support import executed_commands as _commands
+from .nftables_support import fake_state as _state
 
 
 def test_unchanged_files_still_apply_both_policies() -> None:
