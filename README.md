@@ -120,9 +120,9 @@ The `mdinfra.deploys.sshuser` module prepares a host for SSH user sessions. Its
 deployment user. As a result, systemd does not start a per-user manager for that
 user.
 
-The deployment reads the user ID from the `mdinfra.facts.server.UserID` fact. It
-then masks `user@<uid>.service` through `mdinfra.operations.systemd.mask`. The
-mask operation is idempotent, so running the deployment again does nothing.
+The operation reads the user ID without sudo, then uses sudo to mask
+`user@<uid>.service` if needed. Pyinfra reports one operation even when the user
+IDs differ across hosts.
 
 ### Login message
 
