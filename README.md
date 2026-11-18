@@ -135,6 +135,20 @@ Override `templates/motd.j2` to change the message. Use `{{ host.name }}` in the
 template to include the host name. Pyinfra reports one write operation with a
 separate result for each host.
 
+### Disable Puppet
+
+The Puppet deploy stops `puppet.service` and masks it so systemd cannot start it
+again. It leaves the `puppet-agent` package installed by default.
+
+```python
+from mdinfra.deploys import puppet
+
+puppet.disable()
+```
+
+On hosts that use APT, pass `purge=True` to remove the installed package and its
+package configuration files after masking the service.
+
 ### Root configuration
 
 The `mdinfra.deploys.rootconfig` module provides the `ensure` deployment. It
