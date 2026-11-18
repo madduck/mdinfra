@@ -132,6 +132,14 @@ The deployment reads the user ID from the `mdinfra.facts.server.UserID` fact. It
 then masks `user@<uid>.service` through `mdinfra.operations.systemd.mask`. The
 mask operation is idempotent, so running the deployment again does nothing.
 
+### Login message
+
+`mdinfra.deploys.motd.ensure()` installs a root-owned hook in
+`/etc/update-motd.d`. The hook prints `/var/cache/mdinfra/motd`, or prints
+nothing if it cannot read that file. The `mdinfra` account owns the cache
+directory, not the executable hook. Override `templates/motd.j2` to change the
+message.
+
 ### Root configuration
 
 The `mdinfra.deploys.rootconfig` module provides the `rootconfig` deployment. It
