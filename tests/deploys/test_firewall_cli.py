@@ -66,8 +66,7 @@ def test_cli_orders_heterogeneous_hosts(
     prefix = f"{outer}firewall | "
     apply = f"{prefix}Validate, apply, and select the complete firewall"
     restore = (
-        f"{prefix}after apply | Restore the libvirt firewall integration"
-        " after policy application"
+        f"{prefix}Restore the libvirt firewall integration after policy application"
     )
     write = f"{prefix}Write the complete firewall configuration"
     assert "Apply the baseline firewall" not in output

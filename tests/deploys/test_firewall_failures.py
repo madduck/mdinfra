@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -112,8 +113,8 @@ def test_failed_batch_stops_writes_and_leaves_firewall_alone(
         failed = failure == "permissions" and str(command) == f"chmod 660 {broken}"
         return (False if failed else success), output
 
-    def restore() -> None:
-        server.shell(commands="restore-after-batch")
+    def restore(policy_loaded: Callable[[], bool]) -> None:
+        server.shell(commands="restore-after-batch", _if=policy_loaded)
 
     def deploy() -> None:
         with Firewall() as firewall:

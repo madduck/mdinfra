@@ -332,11 +332,27 @@ application flushes tables owned by other tools.
 
 Use `firewall.after_apply("application/restore", restore)` to register a
 callback that schedules Pyinfra operations after the complete policy applies.
-The firewall calls `restore()` during finalisation, not during remote execution.
-Pyinfra lists its operations under `firewall | after apply`. An inherited `_if`
-condition lets these operations run only after a successful load. Do not replace
-that condition in the callback. Repeating the same name and callback has no
-effect. A different callback under the same name fails.
+The firewall calls `restore(policy_loaded)` while it builds the plan. Pass the
+`policy_loaded` function as `_if` to each operation in the callback. Pyinfra
+calls it at run time and skips the operation if the policy did not load. Pyinfra
+lists these operations under `firewall`.
+
+```python
+from collections.abc import Callable
+
+from pyinfra.operations import server
+
+
+def restore(policy_loaded: Callable[[], bool]) -> None:
+    server.shell(
+        name="Restore application state",
+        commands="restore-application-state",
+        _if=policy_loaded,
+    )
+```
+
+Repeating the same name and callback has no effect. A different callback under
+the same name fails.
 
 The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
 to list the directory and remove files that the complete plan does not use. Put

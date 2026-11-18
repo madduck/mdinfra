@@ -52,7 +52,7 @@ class Firewall(DeployContext[ManagedFile]):
         """Initialise an empty plan from explicit firewall settings."""
         super().__init__()
         self._config = NftablesConfig.from_host_data(nftables or {})
-        self._after_apply: dict[str, Callable[[], None]] = {}
+        self._after_apply: dict[str, Callable[[Callable[[], bool]], None]] = {}
 
     def allow_port(
         self,
@@ -145,17 +145,20 @@ class Firewall(DeployContext[ManagedFile]):
         # The priority prefix is ordering metadata, not part of the identity.
         self._register(filename[3:], managed)
 
-    def after_apply(self, name: str, callback: Callable[[], None]) -> None:
+    def after_apply(
+        self, name: str, callback: Callable[[Callable[[], bool]], None]
+    ) -> None:
         """Register operations to run after successful complete-policy application.
 
-        The callback schedules normal Pyinfra operations during finalisation.
-        Those operations inherit a condition that skips them if application
-        fails or the policy does not need to load. Do not override that condition
-        in the callback.
+        The callback schedules Pyinfra operations during finalisation. Pass its
+        condition as ``_if`` to each operation. Pyinfra evaluates the condition
+        when it runs the operation. The condition is true only if the complete
+        policy loaded successfully.
 
         Args:
             name: Stable owner-qualified callback identifier.
-            callback: Function that schedules the follow-up operations.
+            callback: Function that receives the policy-load condition and
+                schedules the follow-up operations.
 
         Raises:
             RuntimeError: If the context is not open on this host.
@@ -216,11 +219,5 @@ class Firewall(DeployContext[ManagedFile]):
             # Pyinfra reports a change whenever this shell command succeeds.
             return applied.did_change() and "policy-applied" in applied.stdout_lines
 
-        with self._host.deploy(
-            name="callbacks",
-            kwargs={"_if": [policy_loaded]},  # type: ignore[arg-type]
-            data={},
-            in_deploy=False,
-        ):
-            for callback in self._after_apply.values():
-                callback()
+        for callback in self._after_apply.values():
+            callback(policy_loaded)

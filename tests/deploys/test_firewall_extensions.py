@@ -1,5 +1,6 @@
 """Generic firewall fragments and operations after successful application."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
@@ -48,8 +49,8 @@ def test_renders_fragments_once_and_runs_callbacks_after_application(
         uploaded[remote_filename] = filename.getvalue()
         return original(self, filename, remote_filename, **kwargs)
 
-    def restore() -> None:
-        server.shell(commands="restore-extension-state")
+    def restore(policy_loaded: Callable[[], bool]) -> None:
+        server.shell(commands="restore-extension-state", _if=policy_loaded)
 
     def deploy() -> None:
         with Firewall({"table_name": "custom"}) as firewall:
@@ -87,11 +88,11 @@ def test_extension_conflicts_and_lifecycle(
     """Reject late registrations, conflicting names, and duplicate callbacks."""
     firewall = Firewall()
 
-    def restore() -> None:
-        server.shell(commands="restore-extension")
+    def restore(policy_loaded: Callable[[], bool]) -> None:
+        server.shell(commands="restore-extension", _if=policy_loaded)
 
-    def other_restore() -> None:
-        server.shell(commands="other-restore-extension")
+    def other_restore(policy_loaded: Callable[[], bool]) -> None:
+        server.shell(commands="other-restore-extension", _if=policy_loaded)
 
     with pytest.raises(RuntimeError, match="closed"):
         firewall.register_fragment("early", template=extension_template)
@@ -178,8 +179,8 @@ def test_callbacks_require_a_successful_load(
                 return True, CommandOutput([])
         return success, output
 
-    def restore() -> None:
-        server.shell(commands="restore-extension-state")
+    def restore(policy_loaded: Callable[[], bool]) -> None:
+        server.shell(commands="restore-extension-state", _if=policy_loaded)
 
     def deploy() -> None:
         with Firewall() as firewall:

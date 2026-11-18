@@ -14,6 +14,8 @@ from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ..contexts.firewall import Firewall
 
 _HOOK_DIR = "/etc/libvirt/hooks"
@@ -149,12 +151,13 @@ def _install_firewall_integration(firewall: Firewall) -> None:
     reload_if_changed(*units, name="Load the libvirt firewall integration units")
 
 
-def _restore_bridges() -> None:
+def _restore_bridges(policy_loaded: Callable[[], bool]) -> None:
     """Schedule libvirt firewall recovery after successful policy application."""
     systemd.service(
         name="Restore the libvirt firewall integration after policy application",
         service="libvirt-nftables-restore.service",
         running=True,
         restarted=True,
+        _if=policy_loaded,
         _sudo=True,
     )
