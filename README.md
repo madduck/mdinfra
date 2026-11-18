@@ -211,59 +211,63 @@ inserts command values as shell text without quoting or escaping them. The
 script passes its arguments to the command unchanged. Both operations use sudo.
 An omitted or empty alias mapping installs no scripts.
 
-### Sudo
+### Sudoers context
 
-`mdinfra.deploys.sudo.ensure()` installs `sudo` on hosts that use APT. It writes
+`mdinfra.contexts.sudoers.Sudoers` manages the sudo rules for one host. Create
+it inside your deployment function. After the block exits without an error, the
+context schedules the installation of `sudo` on hosts that use APT and writes
 `/etc/sudoers` as `root:root` with mode `0660`. The file loads `/etc/sudoers.d`
 first and `/etc/sudoers.local.d` second.
 
-Before you run the deploy, make sure that you have a separate way to get root
-access. The deploy removes unregistered files and links from `/etc/sudoers.d`.
-Keep rules that Pyinfra does not manage in `/etc/sudoers.local.d`. The deploy
-creates both directories if needed and does not change the local rules. The
-local directory must not grant write permission to its group or other users.
+Before you run the deployment, make sure that you have a separate way to get
+root access. The context removes unregistered files and links from
+`/etc/sudoers.d`. Keep rules that Pyinfra does not manage in
+`/etc/sudoers.local.d`. The context creates both directories if needed and does
+not change the local rules. The local directory must not grant write permission
+to its group or other users.
 
-```python
-from mdinfra.deploys import sudo
-from mdinfra.sudoers import SudoConfig
-
-sudo.ensure(
-    config=SudoConfig(passwd_tries=3),
-    username="mdinfra",
-    no_password_group="sudonopw",
-)
-```
-
-`mdinfra.sudoers.SudoConfig` defines the defaults in `00-defaults`. For example,
-the default allows one password attempt and requires a terminal. `01-mdinfra`
-lets the `username` account use sudo without a password or a terminal. The
-account must already exist and defaults to `mdinfra`. The `LOCALHOST` alias
-matches `localhost`, the host name and its short form.
-
-If you set `no_password_group`, the deploy creates that system group. Its
-members can use sudo without a password. The same file lets members of the
-`sudo` group use sudo with a password. If you leave `no_password_group` unset,
-the deploy omits both group rules and removes any `00-sudogroup` file.
-
-If other deploys need to add rules, pass them the same
-`mdinfra.contexts.sudoers.Sudoers` context. A fragment is a file of sudo rules
-that loads as part of the full policy. Register its template using a name that
-contains only letters, digits, hyphens and underscores. Use the numeric prefix
-to control the load order.
+Pass the configuration to `Sudoers(...)`. Use an empty block when you only need
+the built-in rules:
 
 ```python
 from mdinfra.contexts.sudoers import Sudoers
-from mdinfra.deploys import sudo
+from mdinfra.sudoers import SudoConfig
+
+with Sudoers(
+    config=SudoConfig(passwd_tries=3),
+    username="mdinfra",
+    no_password_group="sudonopw",
+):
+    pass
+```
+
+All three arguments are optional. `mdinfra.sudoers.SudoConfig` defines the
+values in `00-defaults`. Without a `config` argument, sudo allows one password
+attempt and requires a terminal. `01-mdinfra` lets the `username` account use
+sudo without a password or a terminal. The account must already exist and
+defaults to `mdinfra`. The `LOCALHOST` alias matches `localhost`, the host name
+and its short form.
+
+If you set `no_password_group`, the context creates that system group. Its
+members can use sudo without a password. The same file lets members of the
+`sudo` group use sudo with a password. If you leave `no_password_group` unset,
+the context omits both group rules and removes any `00-sudogroup` file.
+
+A fragment is a file of sudo rules that loads as part of the full policy. If
+other deploys need to add rules, pass them the open `Sudoers` context. Register
+a fragment template with a name that contains only ASCII letters, digits,
+hyphens and underscores. Use a numeric prefix to control the load order.
+
+```python
+from mdinfra.contexts.sudoers import Sudoers
 
 with Sudoers() as rules:
-    sudo.ensure(sudoers=rules)
     rules.register_fragment("10-backup", template="backup/sudoers.j2")
 ```
 
-Call `ensure` once inside the context. The deploy schedules the policy update
-when the context closes. On the host, `visudo --check` makes sure that each
-staged file and the full policy, including local rules, are valid. If a check
-fails, the deploy does not replace or remove live sudo rules.
+On the host, `visudo --check` makes sure that each staged file and the full
+policy, including local rules, are valid. If a check fails, the context does not
+replace or remove live sudo rules.
 
 ### Firewall context
 

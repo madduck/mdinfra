@@ -11,6 +11,7 @@ from jinja2 import Environment, StrictUndefined
 from pyinfra.facts.server import Command, Hostname
 from pyinfra.operations import apt, server
 
+from ..constants import PROJECT_NAME
 from ..sudoers import (
     Fragment,
     SudoConfig,
@@ -21,17 +22,33 @@ from ..sudoers import (
 from ..util import get_template_loader
 from ._base import DeployContext
 
+_DEFAULT_CONFIG = SudoConfig()
+
 
 class Sudoers(DeployContext[Fragment]):
-    """Collect fragments for one host. Call ``sudo.ensure`` inside the context."""
+    """Collect fragments for one host and schedule the full policy on exit."""
 
     _name = "sudoers"
 
-    def __init__(self) -> None:
-        """Open a plan for extensions and the built-in policy on one host."""
+    def __init__(
+        self,
+        *,
+        config: SudoConfig = _DEFAULT_CONFIG,
+        no_password_group: str | None = None,
+        username: str = PROJECT_NAME,
+    ) -> None:
+        """Initialise a policy plan from explicit sudoers configuration.
+
+        Args:
+            config: Values for the managed sudoers defaults.
+            no_password_group: System group to create and grant passwordless sudo.
+                If None, omit the group fragment.
+            username: Existing account to grant passwordless sudo without a terminal.
+        """
         super().__init__()
-        self._configured = False
-        self._no_password_group: str | None = None
+        self._config = config
+        self._no_password_group = no_password_group
+        self._username = username
 
     def register_fragment(
         self,
@@ -56,27 +73,16 @@ class Sudoers(DeployContext[Fragment]):
         validate_fragment_name(name)
         self._register(name, (template, dict(context or {})))
 
-    def _configure(
-        self, config: SudoConfig, no_password_group: str | None, username: str
-    ) -> None:
-        self._require_open()
-        if self._configured:
-            raise RuntimeError(_("Call sudo.ensure only once per sudoers context"))
+    def _finalise(self) -> None:
         hostname: str | None = self._host.get_fact(Hostname, _sudo=False)
         builtins = builtin_fragments(
-            config,
+            self._config,
             hostname=hostname,
-            username=username,
-            no_password_group=no_password_group,
+            username=self._username,
+            no_password_group=self._no_password_group,
         )
         for name, fragment in builtins.items():
             self._register(name, fragment)
-        self._no_password_group = no_password_group
-        self._configured = True
-
-    def _finalise(self) -> None:
-        if not self._configured:
-            raise RuntimeError(_("Call sudo.ensure inside the sudoers context"))
 
         # Render shell and sudoers syntax, not HTML.
         environment = Environment(

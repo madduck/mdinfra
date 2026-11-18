@@ -1,4 +1,4 @@
-"""Exercise the sudo deploy and its staged publication in an isolated tree."""
+"""Exercise the sudoers context and its staged publication in an isolated tree."""
 
 import shutil
 import subprocess  # nosec B404
@@ -15,11 +15,17 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.connectors.util import CommandOutput, OutputLine
+from pyinfra.operations import server
 
 from mdinfra.contexts.sudoers import Sudoers
-from mdinfra.deploys import sudo
+from mdinfra.sudoers import SudoConfig
 
 RESPONSES = {"fake_responses": {"uname -n": "target.example.org", "uname -s": "Linux"}}
+
+
+def _default_policy() -> None:
+    with Sudoers():
+        pass
 
 
 def _commands(host: Host) -> list[str]:
@@ -100,7 +106,7 @@ def test_installs_as_root_or_uses_sudo(
         return run_shell(connector, command, **kwargs)
 
     monkeypatch.setattr(FakeConnector, "run_shell_command", run)
-    add_deploy(state, sudo.ensure)
+    add_deploy(state, _default_policy)
     run_ops(state)
     assert used_sudo == [uid != "0", uid != "0"]
 
@@ -120,7 +126,7 @@ def test_defaults_and_purge(state: State, host: Host, etc: Path) -> None:
     (managed / "linked-directory").symlink_to(local)
     (managed / "01-mdinfra").symlink_to(local_rule)
 
-    add_deploy(state, sudo.ensure)
+    add_deploy(state, _default_policy)
     run_ops(state)
     assert any(" install sudo" in command for command in _commands(host))
     assert all("groupadd" not in command for command in _commands(host))
@@ -175,7 +181,7 @@ def test_defaults_and_purge(state: State, host: Host, etc: Path) -> None:
 def test_group_configuration_and_extension(
     state: State, host: Host, etc: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Render explicit settings and collect extensions after calling ensure."""
+    """Render explicit settings and apply the policy after the body operations."""
     visudo = shutil.which("visudo", path="/usr/sbin:/sbin")
     templates = etc.parent / "templates"
     templates.mkdir()
@@ -185,25 +191,24 @@ def test_group_configuration_and_extension(
     monkeypatch.chdir(etc.parent)
 
     def configure() -> None:
-        with Sudoers() as rules:
-            sudo.ensure(
-                config=sudo.SudoConfig(
-                    env_reset=False,
-                    mail_badpass=True,
-                    passwd_tries=3,
-                    passprompt='[sudo] "password" \\ ',
-                    listpw="all",
-                ),
-                no_password_group="operators",
-                username="automation",
-                sudoers=rules,
-            )
+        with Sudoers(
+            config=SudoConfig(
+                env_reset=False,
+                mail_badpass=True,
+                passwd_tries=3,
+                passprompt='[sudo] "password" \\ ',
+                listpw="all",
+            ),
+            no_password_group="operators",
+            username="automation",
+        ) as rules:
             for _ in range(2):
                 rules.register_fragment(
                     "10-backup",
                     template="extension.j2",
                     context={"command": "/usr/bin/true"},
                 )
+            server.shell(commands="configure-backup")
 
     add_deploy(state, configure)
     run_ops(state)
@@ -211,6 +216,7 @@ def test_group_configuration_and_extension(
     group = next(command for command in commands if "groupadd" in command)
     assert "operators" in group
     assert "--system" in group or "-r" in group
+    assert commands.index("configure-backup") < commands.index(group)
     assert commands.index(group) < commands.index(_policy(host))
     result = _publish(host, etc, visudo=visudo)
     assert result.returncode == 0, result.stderr
@@ -247,7 +253,7 @@ def test_failed_validation_does_not_publish(
     managed.mkdir()
     (managed / "unmanaged").touch()
     (etc / "sudoers").write_text("# original\n", encoding="utf-8")
-    add_deploy(state, sudo.ensure)
+    add_deploy(state, _default_policy)
     run_ops(state)
 
     result = _publish(host, etc, reject=rejected_file)
@@ -268,7 +274,7 @@ def test_validates_local_rules_with_real_visudo(
     local = etc / "sudoers.local.d"
     local.mkdir(mode=0o750)
     (local / "local").write_text("Host_Alias LOCALHOST = localhost\n", encoding="utf-8")
-    add_deploy(state, sudo.ensure)
+    add_deploy(state, _default_policy)
     run_ops(state)
 
     result = _publish(host, etc, visudo=visudo)
@@ -283,7 +289,7 @@ def test_refuses_writable_local_directory(state: State, host: Host, etc: Path) -
     local = etc / "sudoers.local.d"
     local.mkdir()
     local.chmod(0o770)
-    add_deploy(state, sudo.ensure)
+    add_deploy(state, _default_policy)
     run_ops(state)
 
     result = _publish(host, etc)
@@ -299,7 +305,7 @@ def test_refuses_to_purge_a_link(state: State, host: Host, etc: Path) -> None:
     local.mkdir()
     (local / "local").touch()
     (etc / "sudoers.d").symlink_to(local)
-    add_deploy(state, sudo.ensure)
+    add_deploy(state, _default_policy)
     run_ops(state)
 
     result = _publish(host, etc)
@@ -309,26 +315,28 @@ def test_refuses_to_purge_a_link(state: State, host: Host, etc: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("configure", "message"),
+    ("make_context", "message"),
     [
-        (lambda: sudo.ensure(username="ALL"), "user name"),
-        (lambda: sudo.ensure(no_password_group="bad,name"), "group name"),
-        (
-            lambda: sudo.ensure(config=sudo.SudoConfig(passprompt="alice\nbob")),
-            "one line",
-        ),
+        (lambda: Sudoers(username="ALL"), "user name"),
+        (lambda: Sudoers(no_password_group="bad,name"), "group name"),
+        (lambda: Sudoers(config=SudoConfig(passprompt="alice\nbob")), "one line"),
     ],
 )
 def test_rejects_invalid_inputs(
-    state: State, configure: Callable[[], None], message: str
+    state: State, make_context: Callable[[], Sudoers], message: str
 ) -> None:
     """Reject values that would change sudoers syntax or broaden a grant."""
+
+    def configure() -> None:
+        with make_context():
+            pass
+
     with pytest.raises(ValueError, match=message):
         add_deploy(state, configure)
 
 
 def test_context_errors(state: State) -> None:
-    """Reject reserved names, names sudo skips, and conflicting requests."""
+    """Reject reserved or conflicting names and registrations after exit."""
 
     def configure() -> None:
         with Sudoers() as rules:
@@ -338,22 +346,26 @@ def test_context_errors(state: State) -> None:
             rules.register_fragment("10-extension", template="empty.j2")
             with pytest.raises(ValueError, match="conflicting"):
                 rules.register_fragment("10-extension", template="other.j2")
-            sudo.ensure(sudoers=rules)
-            with pytest.raises(RuntimeError, match="only once"):
-                sudo.ensure(sudoers=rules)
+        with pytest.raises(RuntimeError, match="closed"):
+            rules.register_fragment("10-extension", template="empty.j2")
 
     add_deploy(state, configure)
 
 
-def test_context_without_ensure(state: State) -> None:
-    """Do not install or purge policy from an unconfigured context."""
+def test_context_skips_policy_if_body_fails(state: State, host: Host) -> None:
+    """Do not schedule sudoers operations if the context body raises."""
 
     def configure() -> None:
-        with Sudoers():
-            pass
+        with pytest.raises(RuntimeError, match="extension failed"), Sudoers() as rules:
+            rules.register_fragment("10-extension", template="empty.j2")
+            raise RuntimeError("extension failed")
 
-    with pytest.raises(RuntimeError, match="Call sudo.ensure inside"):
-        add_deploy(state, configure)
+    add_deploy(state, configure)
+    run_ops(state)
+    assert not any(
+        " install sudo" in command or command.startswith("set -eu")
+        for command in _commands(host)
+    )
 
 
 @pytest.mark.parametrize("hostname_result", [None, "bad name"])
@@ -366,4 +378,4 @@ def test_invalid_hostname(
     """Stop before scheduling sudoers changes when the target name is unusable."""
     monkeypatch.setattr(host, "get_fact", lambda *_args, **_kwargs: hostname_result)
     with pytest.raises(ValueError, match="target hostname"):
-        add_deploy(state, sudo.ensure)
+        add_deploy(state, _default_policy)
