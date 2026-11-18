@@ -80,6 +80,17 @@ exclude_also = [
 
 Skip `assert_used` for test files.
 
+## Documentation
+
+Write the README and other user documentation for a fresh deployment of the
+current code. When behaviour changes, update the instructions in place. State
+what to use, not what it replaces.
+
+Do not add migration steps, obsolete options or paths, comparisons with past
+behaviour, or notes about the task that introduced a change. Keep such material
+out of the README. If the user explicitly requests migration notes, put them in
+a separate document.
+
 ## Git Workflow
 
 Each task goes on a **separate feature branch** created from `main`:
