@@ -17,6 +17,8 @@ from mdinfra.deploys import libvirt
 from mdinfra.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
 
+RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
+
 
 @pytest.mark.parametrize("bridges", [[], ["virbr0", "virbr1"]])
 @pytest.mark.parametrize("enforce_entire_ruleset", [False, True])

@@ -38,7 +38,8 @@ stage() {
 
 is_active() {
     [ -f "$current/ruleset.nft" ] &&
-        [ "$(readlink "$active" || :)" = "$(readlink "$current")/ruleset.nft" ]
+        [ "$(readlink "$active" || :)" = "$(readlink "$current")/ruleset.nft" ] &&
+        "$nft" list table inet {{ table_name }} >/dev/null 2>&1
 }
 
 load() {
@@ -53,9 +54,13 @@ load() {
 case "$1" in
     publish)
         stage
+        if is_active && diff -qr -- "$current" "$candidate" >/dev/null; then
+            exit 0
+        fi
         (cd "$candidate" && "$nft" -f ruleset.nft)
         replace_link "$candidate" "$current"
         replace_link "$candidate/ruleset.nft" "$active"
+        printf '%s\n' policy-applied
         ;;
     start)
         # The deploy starts the unit after applying the accepted snapshot itself.

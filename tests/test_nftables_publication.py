@@ -8,7 +8,13 @@ from shlex import quote
 
 import pytest
 
-from mdinfra.nftables import NFTABLES_DIR, RUNTIME_DIR, STATE_DIR
+from mdinfra.nftables import (
+    NFTABLES_DIR,
+    RUNTIME_DIR,
+    STATE_DIR,
+    NftablesConfig,
+    bootstrap_files,
+)
 from tests import template_env
 
 
@@ -33,8 +39,8 @@ class PolicyHost:
         """Return the persistent link to the last accepted policy."""
         return self.root / "state" / "current"
 
-    def run(self, action: str, *, status: int = 0) -> None:
-        """Run a policy helper action and compare its status."""
+    def run(self, action: str, *, status: int = 0) -> str:
+        """Run a policy helper action, compare its status and return its output."""
         result = subprocess.run(  # nosec B603
             [str(self.root / "policy"), action],
             env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}"},
@@ -44,6 +50,7 @@ class PolicyHost:
             timeout=5,
         )
         assert result.returncode == status, result.stderr
+        return result.stdout.strip()
 
     def reboot(self) -> None:
         """Clear the runtime marker and start the service."""
@@ -77,6 +84,12 @@ def policy_host(tmp_path: Path) -> PolicyHost:
     fake_nft.write_text(
         f"""#!/bin/sh
 set -eu
+applied={quote(str(tmp_path / "applied"))}
+printf '%s\\n' "$*" >>{quote(str(tmp_path / "calls"))}
+if [ "$*" = 'list table inet test_filter' ]; then
+    test -f "$applied"
+    exit
+fi
 check=no
 if [ "$1" = --check ]; then check=yes; shift; fi
 [ "$1" = -f ]
@@ -90,14 +103,15 @@ if [ "$check" = no ]; then
         cat baseline.nft "$2" local.d/*.nft include.d/*.nft
     else
         cat "$2"
-    fi >{quote(str(tmp_path / "applied"))}
+    fi >"$applied"
 fi
 """,
         encoding="utf-8",
     )
     fake_nft.chmod(0o755)
     helper = tmp_path / "policy"
-    source = template_env.get_template("nftables/policy.sh.j2").render()
+    _, managed, _ = bootstrap_files(NftablesConfig(table_name="test_filter"))
+    source = template_env.get_template(managed.template).render(**managed.context)
     for original, replacement in (
         (NFTABLES_DIR, host.draft),
         (RUNTIME_DIR, host.runtime),
@@ -142,11 +156,54 @@ def test_start_after_publish_does_not_load_twice(policy_host: PolicyHost) -> Non
     host = policy_host
     host.run("publish")
     applied = host.root / "applied"
-    applied.unlink()
+    applied.write_text("runtime state\n", encoding="utf-8")
     host.run("start")
-    assert not applied.exists()
+    assert host.applied() == "runtime state\n"
     host.reboot()
     assert "working rule" in host.applied()
+
+
+def test_unchanged_policy_is_verified_without_reloading(
+    policy_host: PolicyHost,
+) -> None:
+    """Preserve the accepted snapshot and live state when the policy matches."""
+    host = policy_host
+    assert host.run("publish") == "policy-applied"
+    accepted = host.current.readlink()
+    (host.root / "applied").write_text("runtime state\n", encoding="utf-8")
+    calls = host.root / "calls"
+    calls.unlink()
+
+    assert host.run("publish") == ""
+    assert "--check -f ruleset.nft" in calls.read_text(encoding="utf-8").splitlines()
+    assert host.applied() == "runtime state\n"
+    assert host.current.readlink() == accepted
+    assert set(accepted.parent.glob("policy.*")) == {accepted}
+
+
+@pytest.mark.parametrize("missing", ["run/active.nft", "applied"])
+def test_unchanged_policy_loads_if_not_known_active(
+    policy_host: PolicyHost, missing: str
+) -> None:
+    """Reapply if the runtime marker or the managed table is missing."""
+    host = policy_host
+    host.run("publish")
+    original = host.applied()
+    (host.root / missing).unlink()
+    assert host.run("publish") == "policy-applied"
+    assert host.applied() == original
+
+
+def test_removing_an_include_triggers_a_load(policy_host: PolicyHost) -> None:
+    """Treat an include removal as a policy change."""
+    host = policy_host
+    stale = host.draft / "include.d/stale.nft"
+    stale.write_text("stale rule\n", encoding="utf-8")
+    host.run("publish")
+    assert "stale rule" in host.applied()
+    stale.unlink()
+    assert host.run("publish") == "policy-applied"
+    assert "stale rule" not in host.applied()
 
 
 def test_publish_replaces_snapshot_only_after_successful_load(

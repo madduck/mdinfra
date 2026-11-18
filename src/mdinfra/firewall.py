@@ -37,9 +37,11 @@ class Firewall:
     passed explicitly, not read from inventory data. The context owns every
     ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
     only with the complete policy. The live policy stays in place until the
-    complete policy applies successfully. The service loads the last accepted
-    complete policy, or the baseline if none exists. Complete-policy files
-    share one write operation, with per-file comparisons and diffs.
+    complete policy applies successfully. The deploy skips the load if the
+    verified policy matches the snapshot already active on this boot. The
+    service loads the last accepted complete policy, or the baseline if none
+    exists. Complete-policy files share one write operation, with per-file
+    comparisons and diffs.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -186,7 +188,8 @@ class Firewall:
 
         The callback schedules normal Pyinfra operations during finalisation.
         Those operations inherit a condition that skips them if application
-        fails or is skipped. Do not override that condition in the callback.
+        fails or the policy does not need to load. Do not override that condition
+        in the callback.
 
         Args:
             name: Stable owner-qualified callback identifier.
@@ -254,6 +257,11 @@ class Firewall:
             _if=any_changed(applied),
             _sudo=True,
         )
-        with self._host.arguments(_if=[any_changed(applied)]):  # type: ignore[call-arg]
+
+        def policy_loaded() -> bool:
+            # Pyinfra reports a change whenever this shell command succeeds.
+            return applied.did_change() and "policy-applied" in applied.stdout_lines
+
+        with self._host.arguments(_if=[policy_loaded]):  # type: ignore[call-arg]
             for callback in self._after_apply.values():
                 callback()

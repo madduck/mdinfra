@@ -239,9 +239,10 @@ application flushes tables owned by other tools.
 Use `firewall.after_apply("application/restore", restore)` to register a
 callback that schedules Pyinfra operations after the complete policy applies.
 The firewall calls `restore()` during finalisation, not during remote execution.
-Its operations inherit an `_if` condition that requires successful application.
-Do not replace that condition in the callback. Repeating the same name and
-callback has no effect. A different callback under the same name fails.
+Its operations inherit an `_if` condition that requires a successful load. They
+do not run if the deploy skips the load. Do not replace that condition in the
+callback. Repeating the same name and callback has no effect. A different
+callback under the same name fails.
 
 The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
 to list the directory and remove files that the complete plan does not use. Put
@@ -276,6 +277,12 @@ a private snapshot under `/var/lib/mdinfra-nftables`. The deploy runs
 `nft --check` on the copy before it applies the policy in one nftables
 transaction. After a successful load, it points
 `/var/lib/mdinfra-nftables/current` to that snapshot.
+
+The deploy skips the load if the verified files match the last applied snapshot
+and the managed table still exists. The comparison includes both rule
+directories. It does not detect changes to live rules or extra tables. To
+restore the accepted policy after a manual change, run
+`systemctl reload nftables.service`.
 
 If a service operation fails, even with `_ignore_errors`, the deploy does not
 apply the policy. If validation or the nftables load fails, the live policy and
@@ -519,8 +526,9 @@ The restoration service waits for the restart before restoring bridge
 membership.
 
 It does this on both start and reload. The post-apply callback restarts the same
-restoration service after the complete policy applies. If the setting is
-`false`, recovery only restores bridge membership.
+restoration service after the complete policy applies. If that recovery fails,
+run `systemctl restart libvirt-nftables-restore.service` to retry it. If the
+setting is `false`, recovery only restores bridge membership.
 
 The libvirt deployment owns this automation. The firewall unit does not refer to
 libvirt, and the firewall context only exposes the full-flush setting.

@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from gettext import gettext as _
+from shlex import quote
 from typing import Any, Literal, Mapping
 
 from .util import ManagedFile
@@ -333,7 +334,14 @@ def bootstrap_files(
             "nftables/baseline.j2",
             {"config": config.baseline},
         ),
-        ManagedFile(POLICY_TOOL, "nftables/policy.sh.j2", {}, "0755", "root", "root"),
+        ManagedFile(
+            POLICY_TOOL,
+            "nftables/policy.sh.j2",
+            {"table_name": quote(config.table_name)},
+            "0755",
+            "root",
+            "root",
+        ),
         ManagedFile(
             SERVICE_FILE,
             "nftables/nftables.service.j2",

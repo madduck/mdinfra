@@ -11,10 +11,13 @@ from pyinfra.api.host import Host
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
+from pyinfra.connectors.util import CommandOutput
 from pyinfra.operations import server
 
 from mdinfra.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
+
+RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
 
 
 @pytest.fixture
@@ -157,18 +160,23 @@ def test_rejects_collision_with_builtin_fragment(state: State) -> None:
         add_deploy(state, deploy)
 
 
-@pytest.mark.parametrize("failure", ["ignored", "publication"])
-def test_failed_application_does_not_run_callbacks(
-    state: State, host: Host, failure: str
+@pytest.mark.parametrize("outcome", ["ignored", "publication", "unchanged"])
+def test_callbacks_require_a_successful_load(
+    state: State, host: Host, outcome: str
 ) -> None:
-    """Guard callback operations when final apply fails or is skipped."""
+    """Skip callbacks when publication fails, is skipped or finds no changes."""
     original = FakeConnector.run_shell_command
 
     def run(self: FakeConnector, command: Any, **kwargs: Any) -> Any:
         success, output = original(self, command, **kwargs)
-        failed = "failed-service" if failure == "ignored" else f"{POLICY_TOOL} publish"
-        broken = str(command) == failed
-        return (False if broken else success), output
+        if str(command) == "failed-service":
+            return False, output
+        if str(command) == f"{POLICY_TOOL} publish":
+            if outcome == "publication":
+                return False, output
+            if outcome == "unchanged":
+                return True, CommandOutput([])
+        return success, output
 
     def restore() -> None:
         server.shell(commands="restore-extension-state")
@@ -176,16 +184,16 @@ def test_failed_application_does_not_run_callbacks(
     def deploy() -> None:
         with Firewall() as firewall:
             firewall.after_apply("extension/restore", restore)
-            if failure == "ignored":
+            if outcome == "ignored":
                 server.shell(commands="failed-service", _ignore_errors=True)
 
     with patch.object(FakeConnector, "run_shell_command", run):
         add_deploy(state, deploy)
-        if failure == "ignored":
-            run_ops(state)
-        else:
+        if outcome == "publication":
             with pytest.raises(PyinfraError, match="No hosts remaining"):
                 run_ops(state)
+        else:
+            run_ops(state)
     assert (
         "restore-extension-state"
         not in cast(FakeConnector, host.connector).executed_commands
