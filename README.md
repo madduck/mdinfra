@@ -101,6 +101,17 @@ Both operations are idempotent: they check the unit with the
 `user_mode=True` to act on the per-user systemd manager instead of the system
 manager.
 
+## Managed files
+
+Use `mdinfra.operations.files.ensure_directory` to create or update a remote
+directory with sudo. It sets the owner and group to `root` and the mode to
+`0755` by default. Pass `user`, `group`, or `mode` to set different values.
+
+Use `mdinfra.operations.files.write_executable` to install trusted text as a
+root-owned executable with mode `0755`. Include the interpreter line if the file
+is a script. The parent directory must exist unless you pass
+`create_remote_dir=True`.
+
 ## Deployments
 
 The `mdinfra.deploy` and `mdinfra.deploys` modules group operations into

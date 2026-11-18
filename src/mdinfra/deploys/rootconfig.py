@@ -1,11 +1,13 @@
 """Deploy root's home directory contents and command aliases."""
 
 from collections.abc import Mapping
-from io import StringIO
+from gettext import gettext as _
 from pathlib import Path
 
 from pyinfra.api.deploy import deploy
 from pyinfra.operations import files
+
+from ..operations.files import write_executable
 
 
 @deploy("rootconfig")
@@ -31,12 +33,9 @@ def ensure(
         )
 
     for key, value in (aliases or {}).items():
-        files.put(
-            name=f"Install root command alias {key}",
-            src=StringIO(f'#!/bin/sh\nexec {value} "$@"\n'),
-            dest=f"/usr/local/sbin/{key}",
-            user="root",
-            group="root",
-            mode="0755",
-            _sudo=True,
+        write_executable(
+            f"/usr/local/sbin/{key}",
+            f'#!/bin/sh\nexec {value} "$@"\n',
+            name=_("Install root command alias {key}").format(key=key),
+            create_remote_dir=True,
         )

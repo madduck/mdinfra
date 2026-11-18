@@ -9,6 +9,7 @@ from pyinfra.facts.files import FindFiles
 from pyinfra.operations import apt, files
 
 from ..nftables import INCLUDE_DIR, NFTABLES_DIR, POLICY_TOOL, RUNTIME_DIR, STATE_DIR
+from .files import ensure_directory
 
 _DIRECTORIES = (
     (NFTABLES_DIR, "adm", "0770"),
@@ -24,14 +25,7 @@ def install_support() -> None:
     """Schedule installation of nftables and its managed directories."""
     apt.packages(name="Install nftables", packages="nftables", _sudo=True)
     for path, group, mode in _DIRECTORIES:
-        files.directory(
-            name=f"Ensure {path} exists",
-            path=path,
-            user="root",
-            group=group,
-            mode=mode,
-            _sudo=True,
-        )
+        ensure_directory(path, group=group, mode=mode)
 
 
 def no_failed_operations(deployment_host: Host) -> Callable[[], bool]:

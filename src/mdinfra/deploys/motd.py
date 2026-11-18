@@ -1,10 +1,10 @@
-from io import StringIO
+from gettext import gettext as _
 from pathlib import Path
 
 from pyinfra.api.deploy import deploy
-from pyinfra.operations import files
 
 from ..constants import CACHE_PATH
+from ..operations.files import ensure_directory, write_executable
 from ..operations.templates import write_template
 from ..util import ManagedFile
 
@@ -24,32 +24,16 @@ fi
 @deploy("motd")
 def ensure() -> None:
     """Install a login hook that reads the message cache without root access."""
-    files.directory(  # explicit directory to control file mode
-        name="Ensure update hook dir exists",
-        _sudo=True,
-        path=str(_MOTD_HOOK.parent),
-        user="root",
-        group="root",
-        mode="0755",
-    )
-    files.put(
-        name="Put update hook in place",
-        _sudo=True,
-        src=StringIO(_UPDATE_MOTD_SCRIPT),
-        dest=str(_MOTD_HOOK),
-        user="root",
-        group="root",
-        mode="0755",
-        create_remote_dir=False,
+    ensure_directory(str(_MOTD_HOOK.parent), name=_("Ensure update hook dir exists"))
+    write_executable(
+        str(_MOTD_HOOK), _UPDATE_MOTD_SCRIPT, name=_("Put update hook in place")
     )
 
-    files.directory(  # explicit directory to control file mode
-        name="Ensure cache dir exists",
-        _sudo=True,
-        path=str(_MOTD_FILE.parent),
+    ensure_directory(
+        str(_MOTD_FILE.parent),
+        name=_("Ensure cache dir exists"),
         user="mdinfra",
         group="nogroup",
-        mode="0755",
     )
 
     write_template(

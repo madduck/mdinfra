@@ -10,6 +10,7 @@ from pyinfra.api.operation import OperationMeta
 from pyinfra.operations import apt, files, systemd
 from pyinfra.operations.util import any_changed
 
+from ..operations.files import ensure_directory
 from ..operations.templates import write_template
 from ..util import ManagedFile
 
@@ -77,14 +78,7 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
             _sudo=True,
         )
     for path in (_HOOK_DIR, f"{_HOOK_DIR}/network.d"):
-        files.directory(
-            name=f"Ensure {path} exists",
-            path=path,
-            user="root",
-            group="root",
-            mode="0755",
-            _sudo=True,
-        )
+        ensure_directory(path)
     context = {
         "hook_dir": quote(_HOOK_DIR),
         "libvirt_guests_defaults": libvirt.get("libvirt-guests", {}).get(
@@ -120,14 +114,7 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
 
 def _install_firewall_integration(firewall: Firewall) -> None:
     for path in ("/etc/systemd/system/nftables.service.d", "/usr/local/sbin"):
-        files.directory(
-            name=f"Ensure {path} exists",
-            path=path,
-            user="root",
-            group="root",
-            mode="0755",
-            _sudo=True,
-        )
+        ensure_directory(path)
     context = {
         **firewall.template_context,
         "enforce_entire_ruleset": firewall.enforce_entire_ruleset,
