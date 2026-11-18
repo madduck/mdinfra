@@ -227,6 +227,27 @@ def test_ensure_does_not_reload_when_content_matches() -> None:
     assert not _ran(state, "systemctl restart nftables.service")
 
 
+@pytest.mark.parametrize("autoreload", [True, False])
+def test_ensure_restarts_for_stale_removal_only_when_enabled(autoreload: bool) -> None:
+    """Removing an include changes the live policy only when autoreload is on."""
+    stale = f"{INCLUDE_DIR}/99-stale.nft"
+    state = _state(found=stale, contents=_contents())
+    add_deploy(
+        state,
+        nftables.ensure,
+        nftables={"enforce_include_dir": True, "autoreload": autoreload},
+    )
+    run_ops(state)
+
+    commands = _commands(state)
+    assert f"rm -f {stale}" in commands
+    restart = "systemctl restart nftables.service"
+    if autoreload:
+        assert commands.index(f"rm -f {stale}") < commands.index(restart)
+    else:
+        assert restart not in commands
+
+
 def test_ensure_restarts_for_a_changed_rule_without_daemon_reload() -> None:
     """A rule change restarts nftables but does not reload systemd units."""
     contents = _contents()

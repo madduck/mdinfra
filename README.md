@@ -360,8 +360,9 @@ to a source address or network to restrict it. Set `enforce_entire_ruleset` to
 By default, the deployment preserves files in `/etc/nftables/include.d` that it
 does not install. Set `enforce_include_dir` to `true` to remove unmanaged
 `*.nft` files from that directory. This also removes rules installed by other
-deployments. Without enforcement, rules remain after their configuration entries
-are removed or disabled. Remove those include files manually if needed.
+deployments. With `autoreload` enabled, removing an include restarts nftables.
+Without enforcement, rules remain after their configuration entries are removed
+or disabled. Remove those include files manually if needed.
 
 The `nftables.openports` list holds the ports to open. Each entry is
 `port[/protocol[/interface]] [comment]`, where `protocol` is `tcp`, `udp`, a

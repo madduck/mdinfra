@@ -95,7 +95,8 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
             unit_changed = unit_changed or result.will_change
 
     if config.enforce_include_dir:
-        _remove_stale(managed_paths)
+        removals = _remove_stale(managed_paths)
+        changed = changed or any(result.will_change for result in removals)
 
     selected = files.link(
         name="Select the complete firewall policy",
@@ -125,18 +126,10 @@ def _write(managed: ManagedFile) -> OperationMeta:
     )
 
 
-def _remove_stale(managed_paths: set[str]) -> None:
-    """Remove files from ``include.d`` that the deployment does not manage.
-
-    Args:
-        managed_paths: The paths the deployment installs this run.
-    """
+def _remove_stale(managed_paths: set[str]) -> list[OperationMeta]:
+    """Schedule removal of unmanaged ``*.nft`` files and return the operations."""
     existing = host.get_fact(FindFiles, path=INCLUDE_DIR, fname="*.nft") or []
-    for path in existing:
-        if path not in managed_paths:
-            files.file(
-                name=f"Remove stale {path}",
-                path=path,
-                present=False,
-                _sudo=True,
-            )
+    return [
+        files.file(name=f"Remove stale {path}", path=path, present=False, _sudo=True)
+        for path in sorted(set(existing) - managed_paths)
+    ]
