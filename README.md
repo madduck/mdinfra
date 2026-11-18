@@ -188,9 +188,12 @@ An omitted or empty alias mapping installs no scripts.
 
 `mdinfra.firewall.Firewall` collects network requirements for one host. Create
 it inside your deployment function. The context schedules the complete policy
-after the operations in the body. The live firewall stays in place until
-nftables accepts the complete policy. On a fresh host, keep other network
-protection in place until the deploy applies its policy.
+after the operations in the body. Pyinfra logs firewall operations as
+`firewall | Install nftables`, for example. If an enclosing deploy has a name,
+Pyinfra puts that name first. Operations in the body keep their own names. The
+live firewall stays in place until nftables accepts the complete policy. On a
+fresh host, keep other network protection in place until the deploy applies its
+policy.
 
 ```python
 from pyinfra.api.deploy import deploy
@@ -253,10 +256,10 @@ application flushes tables owned by other tools.
 Use `firewall.after_apply("application/restore", restore)` to register a
 callback that schedules Pyinfra operations after the complete policy applies.
 The firewall calls `restore()` during finalisation, not during remote execution.
-Its operations inherit an `_if` condition that requires a successful load. They
-do not run if the deploy skips the load. Do not replace that condition in the
-callback. Repeating the same name and callback has no effect. A different
-callback under the same name fails.
+Pyinfra lists its operations under `firewall | after apply`. An inherited `_if`
+condition lets these operations run only after a successful load. Do not replace
+that condition in the callback. Repeating the same name and callback has no
+effect. A different callback under the same name fails.
 
 The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
 to list the directory and remove files that the complete plan does not use. Put
@@ -265,12 +268,12 @@ in the complete policy. Declare every service requirement on each run. Omitting
 a requirement removes it.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
-`Write the complete firewall configuration`. Each file keeps its own content
-comparison, ownership, permissions, and `--diff` output. Dry runs render every
-file and show all file diffs. Unchanged files are not uploaded. A failed write
-stops the batch and prevents complete-policy application and callbacks. Earlier
-writes remain on disk. Baseline and service-unit writes remain separate from
-this batch, as do policy validation and application.
+`firewall | Write the complete firewall configuration`. Each file keeps its own
+content comparison, ownership, permissions, and `--diff` output. Dry runs render
+every file and show all file diffs. Unchanged files are not uploaded. A failed
+write stops the batch and prevents complete-policy application and callbacks.
+Earlier writes remain on disk. Baseline and service-unit writes remain separate
+from this batch, as do policy validation and application.
 
 The editable configuration defines the scaffold in `/etc/nftables/baseline.nft`.
 With default settings, `/etc/nftables/ruleset.nft` contains only these includes:

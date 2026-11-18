@@ -40,8 +40,8 @@ class Firewall:
     complete policy applies successfully. The deploy skips the load if the
     verified policy matches the snapshot already active on this boot. The
     service loads the last accepted complete policy, or the baseline if none
-    exists. Complete-policy files share one write operation, with per-file
-    comparisons and diffs.
+    exists. Pyinfra logs finalisation under ``firewall``. Complete-policy files
+    share one write operation, with per-file comparisons and diffs.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -78,9 +78,16 @@ class Firewall:
         self._closed = True
         try:
             if exc_type is None:
-                # Pyinfra merges nested _if lists when scheduling callbacks.
-                with self._host.arguments(  # type: ignore[call-arg]
-                    _ignore_errors=False, _continue_on_error=False, _if=[]
+                # Name the argument scope without inheriting deploy-wide arguments.
+                with self._host.deploy(
+                    name="firewall",
+                    kwargs={  # type: ignore[arg-type]
+                        "_ignore_errors": False,
+                        "_continue_on_error": False,
+                        "_if": [],
+                    },
+                    data={},
+                    in_deploy=False,
                 ):
                     self._finalise()
         finally:
@@ -262,6 +269,11 @@ class Firewall:
             # Pyinfra reports a change whenever this shell command succeeds.
             return applied.did_change() and "policy-applied" in applied.stdout_lines
 
-        with self._host.arguments(_if=[policy_loaded]):  # type: ignore[call-arg]
+        with self._host.deploy(
+            name="after apply",
+            kwargs={"_if": [policy_loaded]},  # type: ignore[arg-type]
+            data={},
+            in_deploy=False,
+        ):
             for callback in self._after_apply.values():
                 callback()
