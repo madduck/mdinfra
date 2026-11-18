@@ -15,7 +15,7 @@ import pytest
 def test_cli_orders_heterogeneous_hosts(
     tmp_path: Path, dry: bool, enforce_entire_ruleset: bool, nested: bool
 ) -> None:
-    """Keep final policy application ordered with host-specific service lists."""
+    """Share the write operation and keep each host's files and operation order."""
     inventory = tmp_path / "inventory.py"
     inventory.write_text(
         'hosts = [(name, {"fake_delay": 0, "fake_delay_jitter": 0})\n'
@@ -51,6 +51,7 @@ def test_cli_orders_heterogeneous_hosts(
         str(deploy),
         "--dry" if dry else "--yes",
         "--diff",
+        "--debug",
     ]
     result = subprocess.run(  # nosec B603 -- fixed executable and temporary inputs
         command,
@@ -73,9 +74,20 @@ def test_cli_orders_heterogeneous_hosts(
     assert apply in output
     assert restore in output
     assert output.index(apply) < output.index(restore)
-    assert write in output
-    for filename in ("50-syncthing_sync.nft", "20-libvirt.nft", "21-mosh.nft"):
-        assert filename in output
+    hashes = re.findall(
+        rf"Adding operation, .*{re.escape(write)}.*opHash=(\S+)", output
+    )
+    assert len(hashes) == 4 and len(set(hashes)) == 1, hashes
+    created = re.findall(
+        r"\[@fake/(\w+)\] +Will create /etc/nftables/include\.d/(\S+)", output
+    )
+    for filename, hosts in (
+        ("50-syncthing_sync.nft", {"one", "three"}),
+        ("50-syncthing_discovery.nft", {"one", "three"}),
+        ("20-libvirt.nft", {"two", "four"}),
+        ("21-mosh.nft", {"two", "four"}),
+    ):
+        assert {host for host, path in created if path == filename} == hosts
     if not dry:
         operations = re.findall(r"--> Starting operation: ([^\n]*)", output)
         names = [name.strip() for name in operations]

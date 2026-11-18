@@ -123,6 +123,11 @@ templates in `./templates` take precedence over package templates. Pyinfra
 compares each remote file before writing it. If a write fails, the batch stops
 and keeps the files it already wrote.
 
+Pass `write_files` a tuple of files or a named function that returns the tuple.
+If the file list varies by host, use a function with the same name on each host.
+Pyinfra 3.11 uses the function name instead of the file list to group the writes
+into one operation.
+
 ## Deployments
 
 The `mdinfra.deploys` package groups operations into deployments. A deployment
@@ -361,12 +366,13 @@ in the complete policy. Declare every service requirement on each run. Omitting
 a requirement removes it.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
-`firewall | Write the complete firewall configuration`. Each file keeps its own
-content comparison, ownership, permissions, and `--diff` output. Dry runs render
-every file and show all file diffs. Unchanged files are not uploaded. A failed
-write stops the batch and prevents complete-policy application and callbacks.
-Earlier writes remain on disk. Baseline and service-unit writes remain separate
-from this batch, as do policy validation and application.
+`firewall | Write the complete firewall configuration`. Hosts share this
+operation even if they request different files. Each file keeps its own content
+comparison, ownership, permissions, and `--diff` output. Dry runs render every
+file and show all file diffs. Unchanged files are not uploaded. A failed write
+stops the batch and prevents complete-policy application and callbacks. Earlier
+writes remain on disk. Baseline and service-unit writes remain separate from
+this batch, as do policy validation and application.
 
 The editable configuration defines the scaffold in `/etc/nftables/baseline.nft`.
 With default settings, `/etc/nftables/ruleset.nft` contains only these includes:

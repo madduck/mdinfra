@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from gettext import gettext as _
 from io import StringIO
 from typing import Any
@@ -115,7 +115,9 @@ def write_template(
 
 @operation(is_idempotent=True)
 def write_files(
-    managed_files: tuple[ManagedFile, ...], *, trim: bool = False
+    managed_files: tuple[ManagedFile, ...] | Callable[[], tuple[ManagedFile, ...]],
+    *,
+    trim: bool = False,
 ) -> Generator[PyinfraCommand]:
     """Write managed templates as one operation with per-file comparisons.
 
@@ -124,14 +126,18 @@ def write_files(
     on disk.
 
     Args:
-        managed_files: Files to write, in execution order.
+        managed_files: Files to write, in execution order, or a named function
+            that returns them. Pyinfra 3.11 hashes the function name instead of
+            the returned files, so hosts can share an operation.
         trim: Trim whitespace around Jinja blocks.
 
     Yields:
         Commands from Pyinfra's template operation for each managed file.
     """
-    # Build the loader after Pyinfra hashes the operation arguments. Distinct
-    # loader instances would otherwise give the same write a new ID per host.
+    if callable(managed_files):
+        managed_files = managed_files()
+
+    # Keep the loader out of the arguments that Pyinfra hashes.
     loader = get_template_loader()
     # Pyinfra stops change detection at the first yielded command. Prepare the
     # whole batch first so dry runs render every template and show every diff.

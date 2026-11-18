@@ -39,8 +39,8 @@ class Firewall(DeployContext[ManagedFile]):
     complete policy applies successfully. The deploy skips the load if the
     verified policy matches the snapshot already active on this boot. The
     service loads the last accepted complete policy, or the baseline if none
-    exists. Pyinfra logs finalisation under ``firewall``. Complete-policy files
-    share one write operation, with per-file comparisons and diffs.
+    exists. Pyinfra logs finalisation under ``firewall``. Hosts share one
+    complete-policy write operation, with per-host file lists and per-file diffs.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -186,6 +186,11 @@ class Firewall(DeployContext[ManagedFile]):
                 )
             planned[fragment.path] = fragment
         complete = tuple(planned[path] for path in sorted(planned))
+
+        def get_managed_files() -> tuple[ManagedFile, ...]:
+            # Pyinfra hashes the function name, not the host's captured file list.
+            return complete
+
         baseline, helper, unit_file = bootstrap_files(config)
         install_support()
         write_template(baseline, sudo=True, trim=True)
@@ -194,7 +199,7 @@ class Firewall(DeployContext[ManagedFile]):
         reload_if_changed(unit, name="Load the firewall unit")
         write_files(
             name=_("Write the complete firewall configuration"),
-            managed_files=complete,
+            managed_files=get_managed_files,
             trim=True,
             _sudo=True,
         )
