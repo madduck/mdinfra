@@ -16,6 +16,7 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.connectors.util import CommandOutput, OutputLine
 
+from mdinfra.contexts.sudoers import Sudoers
 from mdinfra.deploy import sudo
 
 RESPONSES = {"fake_responses": {"uname -n": "target.example.org", "uname -s": "Linux"}}
@@ -184,7 +185,7 @@ def test_group_configuration_and_extension(
     monkeypatch.chdir(etc.parent)
 
     def configure() -> None:
-        with sudo.Sudoers() as rules:
+        with Sudoers() as rules:
             sudo.ensure(
                 config=sudo.SudoConfig(
                     env_reset=False,
@@ -330,7 +331,7 @@ def test_context_errors(state: State) -> None:
     """Reject reserved names, names sudo skips, and conflicting requests."""
 
     def configure() -> None:
-        with sudo.Sudoers() as rules:
+        with Sudoers() as rules:
             for name in ("00-sudogroup", "ignored.conf"):
                 with pytest.raises(ValueError, match="reserved"):
                     rules.register_fragment(name, template="unused.j2")
@@ -348,7 +349,7 @@ def test_context_without_ensure(state: State) -> None:
     """Do not install or purge policy from an unconfigured context."""
 
     def configure() -> None:
-        with sudo.Sudoers():
+        with Sudoers():
             pass
 
     with pytest.raises(RuntimeError, match="Call sudo.ensure inside"):

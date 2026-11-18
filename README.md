@@ -217,15 +217,17 @@ members can use sudo without a password. The same file lets members of the
 `sudo` group use sudo with a password. If you leave `no_password_group` unset,
 the deploy omits both group rules and removes any `00-sudogroup` file.
 
-If other deploys need to add rules, pass them the same `Sudoers` context. A
-fragment is a file of sudo rules that loads as part of the full policy. Register
-its template using a name that contains only letters, digits, hyphens and
-underscores. Use the numeric prefix to control the load order.
+If other deploys need to add rules, pass them the same
+`mdinfra.contexts.sudoers.Sudoers` context. A fragment is a file of sudo rules
+that loads as part of the full policy. Register its template using a name that
+contains only letters, digits, hyphens and underscores. Use the numeric prefix
+to control the load order.
 
 ```python
+from mdinfra.contexts.sudoers import Sudoers
 from mdinfra.deploy import sudo
 
-with sudo.Sudoers() as rules:
+with Sudoers() as rules:
     sudo.ensure(sudoers=rules)
     rules.register_fragment("10-backup", template="backup/sudoers.j2")
 ```
@@ -237,9 +239,9 @@ fails, the deploy does not replace or remove live sudo rules.
 
 ### Firewall context
 
-`mdinfra.firewall.Firewall` collects network requirements for one host. Create
-it inside your deployment function. The context schedules the complete policy
-after the operations in the body. Pyinfra logs firewall operations as
+`mdinfra.contexts.firewall.Firewall` collects network requirements for one host.
+Create it inside your deployment function. The context schedules the complete
+policy after the operations in the body. Pyinfra logs firewall operations as
 `firewall | Install nftables`, for example. If an enclosing deploy has a name,
 Pyinfra puts that name first. Operations in the body keep their own names. The
 live firewall stays in place until nftables accepts the complete policy. On a
@@ -248,7 +250,8 @@ policy.
 
 ```python
 from pyinfra.api.deploy import deploy
-from mdinfra.firewall import Firewall
+
+from mdinfra.contexts.firewall import Firewall
 
 
 @deploy()
@@ -382,7 +385,7 @@ around Jinja blocks and keeps trailing newlines. A change to the service unit
 triggers a systemd daemon reload.
 
 ```python
-from mdinfra.firewall import Firewall
+from mdinfra.contexts.firewall import Firewall
 
 with Firewall(nftables={"openports": ["22/tcp SSH", "443/tcp HTTPS"]}):
     pass
@@ -392,7 +395,8 @@ To use firewall settings from the inventory, pass them explicitly:
 
 ```python
 from pyinfra import host
-from mdinfra.firewall import Firewall
+
+from mdinfra.contexts.firewall import Firewall
 
 with Firewall(nftables=host.data.get("nftables", {})):
     pass
@@ -460,8 +464,8 @@ configuration. Omit `firewall` or pass `None` to install Mosh without
 registering firewall requirements.
 
 ```python
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import mosh, syncthing
-from mdinfra.firewall import Firewall
 
 with Firewall() as firewall:
     mosh.ensure(firewall=firewall)
@@ -507,8 +511,9 @@ configuration in both files.
 
 ```python
 from pyinfra import host
+
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import libvirt
-from mdinfra.firewall import Firewall
 
 with Firewall(host.data.get("nftables", {})) as firewall:
     libvirt.ensure_daemon(host.data.get("libvirt", {}), firewall=firewall)

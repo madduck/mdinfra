@@ -9,8 +9,8 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import syncthing
-from mdinfra.firewall import Firewall
 
 
 def test_installs_package_and_registers_ports(state: State, host: Host) -> None:

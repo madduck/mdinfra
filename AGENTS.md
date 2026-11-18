@@ -16,8 +16,9 @@ Resources for use with [pyinfra](https://pyinfra.com)
 
 ```raw
 ./
-├── src/mdinfra/        # package
-├── src/mdinfra/deploys # deployments
+├── src/mdinfra/         # package
+├── src/mdinfra/contexts # host-local policy contexts
+├── src/mdinfra/deploys  # deployments
 ├── src/mdinfra/facts   # facts
 ├── tests/              # pytest test suite
 ├── tests/deploys       # deploy tests

@@ -41,7 +41,7 @@ def test_cli_orders_heterogeneous_hosts(
         "from pyinfra import host\n"
         "from pyinfra.api.deploy import deploy\n"
         "from pyinfra.operations import server\n"
-        "from mdinfra.firewall import Firewall\n"
+        "from mdinfra.contexts.firewall import Firewall\n"
         "from mdinfra.deploys import mosh, syncthing, libvirt\n" + body,
         encoding="utf-8",
     )

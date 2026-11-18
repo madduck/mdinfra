@@ -13,8 +13,8 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import libvirt, mosh, syncthing
-from mdinfra.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
 
 

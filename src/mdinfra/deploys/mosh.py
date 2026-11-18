@@ -10,7 +10,7 @@ from pyinfra.operations import apt
 from ..nftables import port_range
 
 if TYPE_CHECKING:
-    from ..firewall import Firewall
+    from ..contexts.firewall import Firewall
 
 
 @deploy("mosh")

@@ -13,7 +13,7 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.operations import server
 
-from mdinfra.firewall import Firewall
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
 
 

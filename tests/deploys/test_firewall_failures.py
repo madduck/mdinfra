@@ -18,7 +18,7 @@ from pyinfra.connectors.fake import FakeConnector
 from pyinfra.context import ctx_host
 from pyinfra.operations import server
 
-from mdinfra.firewall import Firewall
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
 
 
@@ -27,7 +27,8 @@ def test_failed_finalisation_releases_host(state: State) -> None:
 
     def deploy() -> None:
         with patch(
-            "mdinfra.firewall.bootstrap_files", side_effect=ValueError("broken setup")
+            "mdinfra.contexts.firewall.bootstrap_files",
+            side_effect=ValueError("broken setup"),
         ):
             with pytest.raises(ValueError, match="broken setup"):
                 with Firewall():

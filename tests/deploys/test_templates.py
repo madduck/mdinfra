@@ -13,8 +13,8 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.constants import CACHE_PATH
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import libvirt, mosh, motd
-from mdinfra.firewall import Firewall
 
 
 @pytest.mark.parametrize(

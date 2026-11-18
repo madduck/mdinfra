@@ -9,8 +9,7 @@ from typing import Any, Literal
 from pyinfra.operations import server, systemd
 from pyinfra.operations.util import any_changed
 
-from ._deploy_context import DeployContext
-from .nftables import (
+from ..nftables import (
     INCLUDE_DIR,
     POLICY_TOOL,
     SERVICE_NAME,
@@ -23,9 +22,10 @@ from .nftables import (
     policy_file,
     port_range,
 )
-from .operations.nftables import install_support, no_failed_operations, remove_stale
-from .operations.templates import write_files, write_template
-from .util import ManagedFile
+from ..operations.nftables import install_support, no_failed_operations, remove_stale
+from ..operations.templates import write_files, write_template
+from ..util import ManagedFile
+from ._base import DeployContext
 
 
 class Firewall(DeployContext[ManagedFile]):
@@ -218,7 +218,7 @@ class Firewall(DeployContext[ManagedFile]):
             return applied.did_change() and "policy-applied" in applied.stdout_lines
 
         with self._host.deploy(
-            name="after apply",
+            name="callbacks",
             kwargs={"_if": [policy_loaded]},  # type: ignore[arg-type]
             data={},
             in_deploy=False,

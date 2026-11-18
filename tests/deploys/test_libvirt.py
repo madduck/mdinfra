@@ -22,8 +22,8 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import libvirt
-from mdinfra.firewall import Firewall
 
 HOST = "@fake/libvirt"
 NETWORK_HOOK = "/etc/libvirt/hooks/network"

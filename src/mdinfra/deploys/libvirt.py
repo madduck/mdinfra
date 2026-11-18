@@ -14,7 +14,7 @@ from ..operations.templates import write_template
 from ..util import ManagedFile
 
 if TYPE_CHECKING:
-    from ..firewall import Firewall
+    from ..contexts.firewall import Firewall
 
 _HOOK_DIR = "/etc/libvirt/hooks"
 

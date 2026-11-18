@@ -9,7 +9,7 @@ from pyinfra.api.operations import run_ops
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.connectors.util import CommandOutput, OutputLine
 
-from mdinfra.firewall import Firewall
+from mdinfra.contexts.firewall import Firewall
 from mdinfra.nftables import INCLUDE_DIR, POLICY_TOOL
 
 from .nftables_support import executed_commands as _commands

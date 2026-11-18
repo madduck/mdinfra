@@ -8,7 +8,7 @@ from pyinfra.api.deploy import deploy
 from pyinfra.operations import apt
 
 if TYPE_CHECKING:
-    from ..firewall import Firewall
+    from ..contexts.firewall import Firewall
 
 
 @deploy()
