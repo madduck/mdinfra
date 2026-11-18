@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 _HOOK_DIR = "/etc/libvirt/hooks"
 
 
-@deploy()
+@deploy("libvirt-daemon")
 def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> None:
     """Install libvirt and optionally register its guest-bridge access requirements.
 
