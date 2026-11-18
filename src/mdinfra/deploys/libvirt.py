@@ -9,9 +9,8 @@ from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import OperationMeta
 from pyinfra.operations import apt, files, systemd
 
-from ..operations.files import ensure_directory
+from ..operations.files import ensure_directory, write_template
 from ..operations.systemd import reload_if_changed
-from ..operations.templates import write_template
 from ..util import ManagedFile
 
 if TYPE_CHECKING:

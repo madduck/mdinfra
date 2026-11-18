@@ -3,8 +3,7 @@ from pathlib import Path
 from pyinfra.api.deploy import deploy
 
 from ..constants import CACHE_PATH
-from ..operations.files import ensure_directory, write_executable
-from ..operations.templates import write_template
+from ..operations.files import ensure_directory, write_executable, write_template
 from ..util import ManagedFile
 
 _MOTD_FILE = CACHE_PATH / "motd"

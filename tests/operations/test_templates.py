@@ -12,7 +12,7 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
-from mdinfra.operations.templates import write_files
+from mdinfra.operations.files import write_files
 from mdinfra.util import ManagedFile
 
 UNCHANGED = "/opt/example/unchanged"

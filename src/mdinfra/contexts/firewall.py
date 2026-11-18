@@ -22,9 +22,9 @@ from ..nftables import (
     policy_file,
     port_range,
 )
+from ..operations.files import write_files, write_template
 from ..operations.nftables import install_support, no_failed_operations, remove_stale
 from ..operations.systemd import reload_if_changed
-from ..operations.templates import write_files, write_template
 from ..util import ManagedFile
 from ._base import DeployContext
 

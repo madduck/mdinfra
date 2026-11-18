@@ -116,7 +116,7 @@ root-owned executable with mode `0755`. Include the interpreter line if the file
 is a script. The parent directory must exist unless you pass
 `create_remote_dir=True`.
 
-Use `mdinfra.operations.templates.write_template` to write one file from a Jinja
+Use `mdinfra.operations.files.write_template` to write one file from a Jinja
 template. Use `write_files` to write several files in one Pyinfra operation.
 Both use `ManagedFile` from `mdinfra.util` to describe each file. Local
 templates in `./templates` take precedence over package templates. Pyinfra
