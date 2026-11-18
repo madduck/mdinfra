@@ -14,11 +14,11 @@ _MOTD_HOOK = Path("/etc/update-motd.d/50-mdinfra")
 _UPDATE_MOTD_SCRIPT = f"#!/bin/sh\nexec cat {_MOTD_FILE}\n"
 
 
-@deploy()
+@deploy("motd")
 def ensure() -> None:
     """Install a root-owned login hook and render its message cache."""
     files.directory(  # explicit directory to control file mode
-        name="Ensure motd update hook dir exists",
+        name="Ensure update hook dir exists",
         _sudo=True,
         path=str(_MOTD_HOOK.parent),
         user="root",
@@ -26,7 +26,7 @@ def ensure() -> None:
         mode="0755",
     )
     files.put(
-        name="Drop motd update hook in place",
+        name="Put update hook in place",
         _sudo=True,
         src=StringIO(_UPDATE_MOTD_SCRIPT),
         dest=str(_MOTD_HOOK),
@@ -37,7 +37,7 @@ def ensure() -> None:
     )
 
     files.directory(  # explicit directory to control file mode
-        name="Ensure motd cache dir exists",
+        name="Ensure cache dir exists",
         _sudo=True,
         path=str(_MOTD_FILE.parent),
         user="mdinfra",
@@ -47,6 +47,6 @@ def ensure() -> None:
 
     write_template(
         ManagedFile(str(_MOTD_FILE), "motd.j2", {}, mode="0644", user=None, group=None),
-        name="Write the motd file",
+        name="Write the file",
         sudo=False,
     )
