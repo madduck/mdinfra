@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from ..contexts.firewall import Firewall
 
 
-@deploy()
+@deploy("syncthing")
 def ensure(firewall: Firewall | None = None) -> None:
     """Install Syncthing and optionally request TCP 22000 and UDP 21027.
 
