@@ -42,7 +42,7 @@ def fake_state(
     }
     for path, content in (contents or {}).items():
         checksum = hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()
-        responses[f"sha1sum {path}"] = f"{checksum}  {path}"
+        responses[f"sha1sum < {path}"] = f"{checksum}  -"
         if path.endswith(".service"):
             group, mode = "root", "-rw-r--r--"
         elif path.startswith("/usr/local/libexec/"):
