@@ -115,59 +115,56 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         _sudo=True,
     )
     if firewall is not None:
-        for path in ("/etc/systemd/system/nftables.service.d", "/usr/local/sbin"):
-            files.directory(
-                name=f"Ensure {path} exists",
-                path=path,
-                user="root",
-                group="root",
-                mode="0755",
-                _sudo=True,
-            )
-        integration_context = {
-            **firewall.template_context,
-            "enforce_entire_ruleset": firewall.enforce_entire_ruleset,
-            "shell_quote": quote,
-            "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
-        }
-        units: list[OperationMeta] = []
-        for template, path, mode in (
-            (
-                "integration-with-nft.sh.j2",
-                f"{_HOOK_DIR}/network.d/integration-with-nft",
-                "0755",
-            ),
-            ("restore-nftables.sh.j2", "/usr/local/sbin/restore-nftables", "0755"),
-            (
-                "libvirt-nftables-restore.service.j2",
-                "/etc/systemd/system/libvirt-nftables-restore.service",
-                "0644",
-            ),
-            (
-                "run-before-libvirtd.conf.j2",
-                "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
-                "0644",
-            ),
-        ):
-            result = write_template(
-                ManagedFile(
-                    path,
-                    f"libvirt/{template}",
-                    integration_context,
-                    mode=mode,
-                    user="root",
-                    group="root",
-                ),
-                sudo=True,
-                trim=True,
-            )
-            if path.endswith((".service", ".conf")):
-                units.append(result)
-        systemd.daemon_reload(
-            name="Load the libvirt firewall integration units",
-            _if=any_changed(*units),
+        _install_firewall_integration(firewall)
+
+
+def _install_firewall_integration(firewall: Firewall) -> None:
+    for path in ("/etc/systemd/system/nftables.service.d", "/usr/local/sbin"):
+        files.directory(
+            name=f"Ensure {path} exists",
+            path=path,
+            user="root",
+            group="root",
+            mode="0755",
             _sudo=True,
         )
+    context = {
+        **firewall.template_context,
+        "enforce_entire_ruleset": firewall.enforce_entire_ruleset,
+        "shell_quote": quote,
+        "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
+    }
+    units: list[OperationMeta] = []
+    for template, path, mode in (
+        (
+            "integration-with-nft.sh.j2",
+            f"{_HOOK_DIR}/network.d/integration-with-nft",
+            "0755",
+        ),
+        ("restore-nftables.sh.j2", "/usr/local/sbin/restore-nftables", "0755"),
+        (
+            "libvirt-nftables-restore.service.j2",
+            "/etc/systemd/system/libvirt-nftables-restore.service",
+            "0644",
+        ),
+        (
+            "run-before-libvirtd.conf.j2",
+            "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
+            "0644",
+        ),
+    ):
+        result = write_template(
+            ManagedFile(path, f"libvirt/{template}", context, mode, "root", "root"),
+            sudo=True,
+            trim=True,
+        )
+        if path.endswith((".service", ".conf")):
+            units.append(result)
+    systemd.daemon_reload(
+        name="Load the libvirt firewall integration units",
+        _if=any_changed(*units),
+        _sudo=True,
+    )
 
 
 def _restore_bridges() -> None:
