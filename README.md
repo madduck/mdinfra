@@ -198,19 +198,20 @@ local directory must not grant write permission to its group or other users.
 
 ```python
 from mdinfra.deploy import sudo
+from mdinfra.sudoers import SudoConfig
 
 sudo.ensure(
-    config=sudo.SudoConfig(passwd_tries=3),
+    config=SudoConfig(passwd_tries=3),
     username="mdinfra",
     no_password_group="sudonopw",
 )
 ```
 
-`SudoConfig` defines the defaults in `00-defaults`. For example, the default
-allows one password attempt and requires a terminal. `01-mdinfra` lets the
-`username` account use sudo without a password or a terminal. The account must
-already exist and defaults to `mdinfra`. The `LOCALHOST` alias matches
-`localhost`, the host name and its short form.
+`mdinfra.sudoers.SudoConfig` defines the defaults in `00-defaults`. For example,
+the default allows one password attempt and requires a terminal. `01-mdinfra`
+lets the `username` account use sudo without a password or a terminal. The
+account must already exist and defaults to `mdinfra`. The `LOCALHOST` alias
+matches `localhost`, the host name and its short form.
 
 If you set `no_password_group`, the deploy creates that system group. Its
 members can use sudo without a password. The same file lets members of the

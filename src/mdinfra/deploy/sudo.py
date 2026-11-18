@@ -6,7 +6,7 @@ from pyinfra.api.deploy import deploy
 
 from ..constants import PROJECT_NAME
 from ..contexts import sudoers as _sudoers
-from ..contexts.sudoers import SudoConfig as SudoConfig
+from ..sudoers import SudoConfig as SudoConfig
 
 _DEFAULT_CONFIG = SudoConfig()
 

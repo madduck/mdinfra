@@ -2,51 +2,27 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
-from dataclasses import dataclass
 from gettext import gettext as _
 from shlex import quote
-from typing import Any, Literal
+from typing import Any
 
 from jinja2 import Environment, StrictUndefined
 from pyinfra.facts.server import Command, Hostname
 from pyinfra.operations import apt, server
 
+from ..sudoers import (
+    Fragment,
+    SudoConfig,
+    builtin_fragments,
+    quote_value,
+    validate_fragment_name,
+)
 from ..util import get_template_loader
 from ._base import DeployContext
 
-_BUILTINS = frozenset(
-    {"00-defaults", "00-root_may_sudo", "00-sudogroup", "01-mdinfra", "README"}
-)
-_ACCOUNT = re.compile(r"[a-z_][a-z0-9_-]*\$?")
-_FRAGMENT = re.compile(r"[A-Za-z0-9_-]+")
-_HOSTNAME = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 
-
-@dataclass(frozen=True)
-class SudoConfig:
-    """Defaults to write in the managed sudoers policy.
-
-    Attribute names match the sudoers option names. Set a boolean to ``False``
-    to negate that option in the policy.
-    """
-
-    env_reset: bool = True
-    mail_badpass: bool = False
-    secure_path: str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    lecture: bool = False
-    ignore_dot: bool = True
-    listpw: Literal["all", "always", "any", "never"] = "always"
-    insults: bool = True
-    requiretty: bool = True
-    tty_tickets: bool = True
-    passwd_tries: int = 1
-    passprompt: str = "[sudo] %p@%H's password: "
-    use_pty: bool = True
-
-
-class Sudoers(DeployContext[tuple[str, Mapping[str, Any]]]):
+class Sudoers(DeployContext[Fragment]):
     """Collect fragments for one host. Call ``sudo.ensure`` inside the context."""
 
     _name = "sudoers"
@@ -77,10 +53,7 @@ class Sudoers(DeployContext[tuple[str, Mapping[str, Any]]]):
             ValueError: If the name is invalid, reserved, or used differently.
         """
         self._require_open()
-        if not _FRAGMENT.fullmatch(name) or name in _BUILTINS:
-            raise ValueError(
-                _("Invalid or reserved sudoers fragment name") + f": {name!r}"
-            )
+        validate_fragment_name(name)
         self._register(name, (template, dict(context or {})))
 
     def _configure(
@@ -89,30 +62,15 @@ class Sudoers(DeployContext[tuple[str, Mapping[str, Any]]]):
         self._require_open()
         if self._configured:
             raise RuntimeError(_("Call sudo.ensure only once per sudoers context"))
-        if not _ACCOUNT.fullmatch(username):
-            raise ValueError(_("Invalid sudoers user name") + f": {username!r}")
-        if no_password_group is not None and not _ACCOUNT.fullmatch(no_password_group):
-            raise ValueError(
-                _("Invalid sudoers group name") + f": {no_password_group!r}"
-            )
         hostname: str | None = self._host.get_fact(Hostname, _sudo=False)
-        if not hostname or not _HOSTNAME.fullmatch(hostname):
-            raise ValueError(
-                _("Cannot use the target hostname in sudoers") + f": {hostname!r}"
-            )
-        hostnames = tuple(
-            dict.fromkeys(("localhost", hostname, hostname.split(".")[0]))
+        builtins = builtin_fragments(
+            config,
+            hostname=hostname,
+            username=username,
+            no_password_group=no_password_group,
         )
-        builtins: dict[str, Mapping[str, Any]] = {
-            "00-defaults": {"config": config, "hostnames": hostnames},
-            "00-root_may_sudo": {},
-            "01-mdinfra": {"username": username},
-            "README": {},
-        }
-        if no_password_group is not None:
-            builtins["00-sudogroup"] = {"group": no_password_group}
-        for name, context in builtins.items():
-            self._register(name, (f"sudo/{name}.j2", context))
+        for name, fragment in builtins.items():
+            self._register(name, fragment)
         self._no_password_group = no_password_group
         self._configured = True
 
@@ -129,7 +87,7 @@ class Sudoers(DeployContext[tuple[str, Mapping[str, Any]]]):
             trim_blocks=True,
             lstrip_blocks=True,
         )
-        environment.filters.update(shquote=quote, sudoers_quote=_sudoers_quote)
+        environment.filters.update(shquote=quote, sudoers_quote=quote_value)
         fragments = {
             name: environment.get_template(template).render(context)
             for name, (template, context) in sorted(self._fragments.items())
@@ -152,10 +110,3 @@ class Sudoers(DeployContext[tuple[str, Mapping[str, Any]]]):
         server.shell(
             name=_("Validate and install sudoers"), commands=script, _sudo=use_sudo
         )
-
-
-def _sudoers_quote(value: str) -> str:
-    if any(char in value for char in "\n\r\0"):
-        raise ValueError(_("A sudoers value must fit on one line"))
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
