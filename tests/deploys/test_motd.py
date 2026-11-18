@@ -1,13 +1,17 @@
 """Tests for the login message and its executable hook."""
 
 import subprocess  # nosec B404 -- executes a generated hook with fake tools
+from hashlib import sha1
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
+from pyinfra.api.config import Config
+from pyinfra.api.connect import connect_all
 from pyinfra.api.deploy import add_deploy
 from pyinfra.api.host import Host
+from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
@@ -45,6 +49,43 @@ def test_motd_installs_root_owned_hook_and_separate_cache(
     assert f"chown root:root {hook}" in commands
     assert "chown root:root /etc/update-motd.d" in commands
     assert "chown mdinfra:nogroup /var/cache/mdinfra" in commands
+
+
+def test_motd_groups_hosts_with_different_messages(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Report one cache write even when each host renders a different message."""
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    (templates / "motd.j2").write_text("Hello {{ host.name }}\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    path = "/var/cache/mdinfra/motd"
+    hosts = []
+    for name in ("@fake/one", "@fake/two", "@fake/three", "@fake/four"):
+        contents = f"Hello {name}\n".encode()
+        checksum = sha1(contents, usedforsecurity=False).hexdigest()
+        responses = {
+            f"! (test -e {path} ": "user=mdinfra group=nogroup mode=-rw-r--r-- "
+            f"atime=1 mtime=1 ctime=1 size={len(contents)} '{path}'",
+            f"sha1sum {path}": f"{checksum}  {path}",
+            f"sha1sum < {path}": f"{checksum}  -",
+        }
+        hosts.append((name, {"fake_responses": responses}))
+    inventory = Inventory(  # type: ignore[no-untyped-call]
+        (hosts, {"fake_delay": 0, "fake_delay_jitter": 0})
+    )
+    state = State(inventory, Config())  # type: ignore[no-untyped-call]
+    connect_all(state)
+    add_deploy(state, motd.ensure)
+    run_ops(state)
+
+    headings = [
+        message for message in caplog.messages if "Starting operation:" in message
+    ]
+    assert sum(" | Write " in heading for heading in headings) == 1
+    assert sum(message.endswith("No changes") for message in caplog.messages) == 4
+    assert not any(message.endswith("Skipped") for message in caplog.messages)
 
 
 @pytest.mark.parametrize(

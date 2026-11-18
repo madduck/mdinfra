@@ -131,7 +131,9 @@ mask operation is idempotent, so running the deployment again does nothing.
 nothing if it cannot read that file. The `mdinfra` account owns the cache
 directory, not the executable hook. If root starts the hook, it reads the cache
 as `mdinfra`, so a link in that directory cannot grant root read access.
-Override `templates/motd.j2` to change the message.
+Override `templates/motd.j2` to change the message. Use `{{ host.name }}` in the
+template to include the host name. Pyinfra reports one write operation with a
+separate result for each host.
 
 ### Root configuration
 

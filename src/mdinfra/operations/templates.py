@@ -47,11 +47,11 @@ def write_template(
     Returns:
         Pyinfra metadata for the scheduled operation.
     """
-    return files.template(
+    return write_files(
+        managed_files=(managed,),
+        trim=trim,
         name=name or f"Write {managed.path}",
         _sudo=sudo,
-        **_template_arguments(managed, get_template_loader(), trim),
-        **managed.context,
     )
 
 
@@ -72,6 +72,8 @@ def write_files(
     Yields:
         Commands from Pyinfra's template operation for each managed file.
     """
+    # Build the loader after Pyinfra hashes the operation arguments. Distinct
+    # loader instances would otherwise give the same write a new ID per host.
     loader = get_template_loader()
     # Pyinfra stops change detection at the first yielded command. Prepare the
     # whole batch first so dry runs render every template and show every diff.
