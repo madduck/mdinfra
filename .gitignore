@@ -11,3 +11,5 @@ wheels/
 .venv
 
 /.*_cache
+
+pyinfra-debug.log
