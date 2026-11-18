@@ -3,12 +3,14 @@
 from typing import Any
 from unittest.mock import patch
 
+from pyinfra.api.command import StringCommand
 from pyinfra.api.deploy import add_deploy
 from pyinfra.api.operations import run_ops
 from pyinfra.connectors.fake import FakeConnector
+from pyinfra.connectors.util import CommandOutput, OutputLine
 
 from mdinfra.firewall import Firewall
-from mdinfra.nftables import POLICY_TOOL
+from mdinfra.nftables import INCLUDE_DIR, POLICY_TOOL
 
 from .nftables_support import executed_commands as _commands
 from .nftables_support import fake_state as _state
@@ -79,19 +81,29 @@ def test_batch_writes_only_a_changed_last_file() -> None:
 
 
 def test_removes_stale_request_before_complete_application() -> None:
-    """A removed requirement cannot survive as an unmanaged include."""
-    stale = "/etc/nftables/include.d/50-removed.nft"
+    """Remove unmanaged includes even if only root can list them."""
+    stale = f"{INCLUDE_DIR}/50-removed.nft"
     state = _state(found=stale)
+    original = FakeConnector.run_shell_command
+
+    def run(
+        self: FakeConnector, command: str | StringCommand, **kwargs: Any
+    ) -> tuple[bool, CommandOutput]:
+        if f"find {INCLUDE_DIR} " in str(command) and not kwargs.get("_sudo"):
+            # Pyinfra's find ends with `|| true`, so the error returns no paths.
+            return True, CommandOutput(
+                [OutputLine("stderr", f"find: {INCLUDE_DIR}: Permission denied")]
+            )
+        return original(self, command, **kwargs)
 
     def deploy() -> None:
         with Firewall():
             pass
 
-    add_deploy(state, deploy)
-    run_ops(state)
+    with patch.object(FakeConnector, "run_shell_command", run):
+        add_deploy(state, deploy)
+        run_ops(state)
     commands = _commands(state)
-    removal = next(
-        i for i, command in enumerate(commands) if command == f"rm -f {stale}"
-    )
-    application = commands.index(f"{POLICY_TOOL} publish")
-    assert removal < application
+    removal = f"rm -f {stale}"
+    assert removal in commands
+    assert commands.index(removal) < commands.index(f"{POLICY_TOOL} publish")

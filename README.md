@@ -240,11 +240,11 @@ Its operations inherit an `_if` condition that requires successful application.
 Do not replace that condition in the callback. Repeating the same name and
 callback has no effect. A different callback under the same name fails.
 
-The context owns every `*.nft` file in `/etc/nftables/include.d`. It removes
-files that the complete plan does not use. Put manually maintained rules in
-`/etc/nftables/local.d`. Both directories load only in the complete policy.
-Declare every service requirement on each run. Omitting a requirement removes
-it. Both policy applications run on every deployment.
+The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
+to list the directory and remove files that the complete plan does not use. Put
+manually maintained rules in `/etc/nftables/local.d`. Both directories load only
+in the complete policy. Declare every service requirement on each run. Omitting
+a requirement removes it. Both policy applications run on every deployment.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
 `Write the complete firewall configuration`. Each file keeps its own content

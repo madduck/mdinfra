@@ -45,8 +45,10 @@ def no_failed_operations(deployment_host: Host) -> Callable[[], bool]:
 
 
 def remove_stale(managed_paths: set[str]) -> list[OperationMeta]:
-    """Schedule removal of unmanaged ``*.nft`` files and return the operations."""
-    existing = host.get_fact(FindFiles, path=INCLUDE_DIR, fname="*.nft") or []
+    """List includes with sudo and schedule removal of unmanaged ``*.nft`` files."""
+    existing = (
+        host.get_fact(FindFiles, path=INCLUDE_DIR, fname="*.nft", _sudo=True) or []
+    )
     return [
         files.file(name=f"Remove stale {path}", path=path, present=False, _sudo=True)
         for path in sorted(set(existing) - managed_paths)
