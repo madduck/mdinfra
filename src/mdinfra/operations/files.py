@@ -38,7 +38,7 @@ def ensure_directory(
 
 
 def write_executable(
-    path: str, content: str, *, name: str, create_remote_dir: bool = False
+    path: str, content: str, *, name: str | None = None, create_remote_dir: bool = False
 ) -> OperationMeta:
     """Install trusted text as a root-owned executable with mode 0755.
 
@@ -52,7 +52,7 @@ def write_executable(
         Pyinfra metadata for the file operation.
     """
     return files.put(
-        name=name,
+        name=name or _(f"Install {path}"),
         src=StringIO(content),
         dest=path,
         user="root",
