@@ -11,12 +11,19 @@ from ..util import ManagedFile
 _MOTD_FILE = CACHE_PATH / "motd"
 _MOTD_HOOK = Path("/etc/update-motd.d/50-mdinfra")
 
-_UPDATE_MOTD_SCRIPT = f"#!/bin/sh\nexec cat {_MOTD_FILE}\n"
+_UPDATE_MOTD_SCRIPT = f"""#!/bin/sh
+uid=$(/usr/bin/id -u) || exit 0
+set -- /usr/bin/cat {_MOTD_FILE}
+if [ "$uid" = 0 ]; then
+    set -- /usr/bin/setpriv --reuid mdinfra --regid nogroup --clear-groups -- "$@"
+fi
+"$@" 2>/dev/null || :
+"""
 
 
 @deploy("motd")
 def ensure() -> None:
-    """Install a root-owned login hook and render its message cache."""
+    """Install a login hook that reads the message cache without root access."""
     files.directory(  # explicit directory to control file mode
         name="Ensure update hook dir exists",
         _sudo=True,

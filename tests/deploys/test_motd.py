@@ -90,16 +90,28 @@ def test_motd_groups_hosts_with_different_messages(
 
 @pytest.mark.parametrize(
     ("uid", "can_drop_privileges", "expected"),
-    [(0, False, ""), (0, True, "test message\n"), (1000, False, "test message\n")],
+    [
+        (0, False, ""),
+        (0, True, "test message\n"),
+        (1000, False, "test message\n"),
+        (None, False, ""),
+    ],
 )
 def test_motd_does_not_read_cache_as_root(
-    state: State, tmp_path: Path, uid: int, can_drop_privileges: bool, expected: str
+    state: State,
+    tmp_path: Path,
+    uid: int | None,
+    can_drop_privileges: bool,
+    expected: str,
 ) -> None:
-    """Do not fall back to a privileged cache read when setpriv fails."""
+    """Do not read the cache if the hook cannot identify or drop privileges."""
     cache = tmp_path / "motd"
     cache.write_text("test message\n", encoding="utf-8")
     fake_id = tmp_path / "id"
-    fake_id.write_text(f"#!/bin/sh\necho {uid}\n", encoding="utf-8")
+    fake_id.write_text(
+        "#!/bin/sh\nexit 1\n" if uid is None else f"#!/bin/sh\necho {uid}\n",
+        encoding="utf-8",
+    )
     fake_setpriv = tmp_path / "setpriv"
     fake_setpriv.write_text(
         "#!/bin/sh\nexit 1\n"
