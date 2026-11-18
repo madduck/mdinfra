@@ -24,6 +24,7 @@ from .nftables import (
     build_openport_rules,
     fragment_filename,
     managed_files,
+    port_range,
 )
 from .operations.nftables import write_files
 
@@ -118,7 +119,7 @@ class Firewall:
             ValueError: If ports are invalid or an identifier has conflicting uses.
         """
         self._require_open()
-        lower, upper = _port_range(port)
+        lower, upper = port_range(port)
         if protocol not in ("tcp", "udp"):
             raise ValueError(_("The port protocol must be tcp or udp"))
         rule = DportRule(
@@ -320,14 +321,6 @@ class Firewall:
         with self._host.arguments(_if=[any_changed(applied)]):  # type: ignore[call-arg]
             for callback in self._after_apply.values():
                 callback()
-
-
-def _port_range(port: int | tuple[int, int]) -> tuple[int, int]:
-    """Validate an incoming port or inclusive range."""
-    lower, upper = (port, port) if isinstance(port, int) else port
-    if not 1 <= lower <= upper <= 65535:
-        raise ValueError(_("The port range must be between 1 and 65535"))
-    return lower, upper
 
 
 def _select_policy(policy: Literal["baseline", "ruleset"]) -> str:

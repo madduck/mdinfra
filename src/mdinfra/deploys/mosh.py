@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from gettext import gettext as _
 from typing import TYPE_CHECKING
 
 from pyinfra.api.deploy import deploy
 from pyinfra.operations import apt
+
+from ..nftables import port_range
 
 if TYPE_CHECKING:
     from ..firewall import Firewall
@@ -29,14 +30,12 @@ def ensure(
             when starting Mosh sessions. This does not configure the server.
     """
     if firewall is not None:
-        if not 1 <= portrange[0] <= portrange[1] <= 65535:
-            raise ValueError(_("The port range must be between 1 and 65535"))
         firewall.register_fragment(
             "mosh",
             template="mosh/rule.j2",
             priority=21,
             context={
-                "portrange": portrange,
+                "portrange": port_range(portrange),
                 "require_ssh_connection": require_ssh_connection,
             },
         )

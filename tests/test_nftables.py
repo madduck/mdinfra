@@ -69,6 +69,28 @@ def test_parse_openport_rejects_unknown_family() -> None:
         parse_openport("22/5")
 
 
+@pytest.mark.parametrize(
+    "entry", ["/tcp", "https/tcp", "0/tcp", "99999/tcp", "90:80/tcp"]
+)
+def test_parse_openport_rejects_invalid_ports(entry: str) -> None:
+    """Reject malformed, reversed and out-of-range ports before deployment."""
+    with pytest.raises(ValueError, match="port"):
+        parse_openport(entry)
+
+
+@pytest.mark.parametrize("value", ["443/tcp", [443]])
+def test_config_rejects_invalid_openports_collection(value: str | list[int]) -> None:
+    """Require a list of entries instead of a string or a list of numbers."""
+    with pytest.raises(ValueError, match="nftables.openports"):
+        NftablesConfig.from_host_data({"openports": value})
+
+
+@pytest.mark.parametrize("specifier", ["080-90", "80:90"])
+def test_parse_openport_normalises_ranges(specifier: str) -> None:
+    """Use one canonical port range for both supported separators."""
+    assert parse_openport(f"{specifier}/tcp").port == "80:90"
+
+
 # -- NftablesConfig ---------------------------------------------------------
 
 
@@ -381,6 +403,25 @@ def test_build_openport_rules_uses_interface_in_the_name() -> None:
 
 
 # -- managed_files ----------------------------------------------------------
+
+
+def test_family_specific_ports_target_the_inet_chain() -> None:
+    """Keep IPv4 and IPv6 rules distinct inside the shared input chain."""
+    config = NftablesConfig(openports=("443/tcp4", "443/tcp6"))
+    rules = build_openport_rules(config)
+
+    assert len({rule.filename for rule in rules}) == 2
+    for rule, family in zip(rules, ("ipv4", "ipv6"), strict=True):
+        command = rule.to_command()
+        assert command.startswith("add rule inet filter input_new")
+        assert f"meta nfproto {family}" in command
+
+
+def test_file_plan_rejects_colliding_port_rules() -> None:
+    """Do not silently overwrite a rule with the same destination path."""
+    config = NftablesConfig(openports=("80/tcp/eth-0", "80/tcp/eth_0"))
+    with pytest.raises(ValueError, match="Duplicate nftables file"):
+        managed_files(config, build_openport_rules(config))
 
 
 def test_managed_files_default_set() -> None:

@@ -374,7 +374,16 @@ or disabled. Remove those include files manually if needed.
 
 The `nftables.openports` list holds the ports to open. Each entry is
 `port[/protocol[/interface]] [comment]`, where `protocol` is `tcp`, `udp`, a
-family (`4` or `6`), both (`tcp4`), or empty for both protocols:
+family (`4` or `6`), both (`tcp4`), or empty for both protocols. Use numeric
+ports from 1 to 65535. For a range, use `8000:8010` or `8000-8010`. IPv4 and
+IPv6 rules use separate files and match packets in the same `inet` table.
+Entries that produce the same filename are rejected.
+
+When updating an existing standalone deploy, remove old family-specific includes
+or enable `enforce_include_dir` for the migration. The standalone mode preserves
+old filenames by default.
+
+For example:
 
 ```python
 nftables.ensure(

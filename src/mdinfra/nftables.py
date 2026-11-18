@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from gettext import gettext as _
 from typing import Any, Literal, Mapping
 
 AddressFamily = Literal["ip", "ip6", "inet"]
@@ -20,6 +21,7 @@ Protocol = Literal["tcp", "udp", "icmp"]
 
 #: Matches the protocol and address family part of the openport grammar.
 _PROTOFAM = re.compile(r"^(tcp|udp|)([46]?)$")
+_PORT = re.compile(r"([0-9]{1,5})(?:[:-]([0-9]{1,5}))?")
 
 #: The address families the openport grammar accepts.
 _ADDRESS_FAMILIES: dict[str, AddressFamily] = {"": "inet", "4": "ip", "6": "ip6"}
@@ -80,6 +82,7 @@ class DportRule:
         comment: The rule comment, or ``None`` for none.
         prio: The rule priority; lower values sort first.
         syn: Match only TCP packets with the SYN flag set.
+        match_family: Optional packet family to match inside an ``inet`` table.
     """
 
     name: str
@@ -95,6 +98,7 @@ class DportRule:
     comment: str | None = None
     prio: int = 50
     syn: bool = True
+    match_family: Literal["ipv4", "ipv6"] | None = None
 
     @property
     def filename(self) -> str:
@@ -113,6 +117,8 @@ class DportRule:
             A single ``add rule`` statement, ending in a newline.
         """
         parts: list[str] = []
+        if self.match_family is not None:
+            parts.append(f"meta nfproto {self.match_family}")
         if self.interface:
             parts.append(f"iifname {self.interface}")
         if self.saddr:
@@ -248,6 +254,11 @@ class NftablesConfig:
 
         ifaces = data.get("unwalled_ifaces", DEFAULT_UNWALLED_IFACES)
         accept_incoming_ssh = _as_bool(data, "accept_incoming_ssh", True)
+        openports = data.get("openports", ())
+        if not isinstance(openports, (list, tuple)) or not all(
+            isinstance(entry, str) for entry in openports
+        ):
+            raise ValueError(_("nftables.openports must be a list of strings"))
 
         return cls(
             unwalled_ifaces=tuple(ifaces),
@@ -259,7 +270,7 @@ class NftablesConfig:
             accept_output=_as_bool(data, "accept_output", True),
             reject_instead_of_drop=_as_bool(data, "reject_instead_of_drop", False),
             blocklisted_entries=tuple(data.get("blocklisted_entries", ())),
-            openports=tuple(data.get("openports", ())),
+            openports=tuple(openports),
             chain_priority=data.get("chain_priority", DEFAULT_CHAIN_PRIORITY),
             enforce_entire_ruleset=_as_bool(data, "enforce_entire_ruleset", False),
             enforce_include_dir=_as_bool(data, "enforce_include_dir", False),
@@ -371,10 +382,15 @@ def managed_files(
             ManagedFile(f"{INCLUDE_DIR}/20-ssh.nft", "nftables/ssh.j2", context)
         )
 
+    paths = {managed.path for managed in files}
     for rule in rules:
+        path = f"{INCLUDE_DIR}/{rule.filename}"
+        if path in paths:
+            raise ValueError(_("Duplicate nftables file") + f": {path}")
+        paths.add(path)
         files.append(
             ManagedFile(
-                f"{INCLUDE_DIR}/{rule.filename}",
+                path,
                 "nftables/rule.j2",
                 {"rule": rule},
             )
@@ -390,6 +406,14 @@ def managed_files(
         )
     )
     return tuple(files)
+
+
+def port_range(port: int | tuple[int, int]) -> tuple[int, int]:
+    """Return inclusive port bounds, or raise ValueError for invalid bounds."""
+    lower, upper = (port, port) if isinstance(port, int) else port
+    if not 1 <= lower <= upper <= 65535:
+        raise ValueError(_("The port range must be between 1 and 65535"))
+    return lower, upper
 
 
 def parse_openport(entry: str) -> OpenPort:
@@ -415,7 +439,12 @@ def parse_openport(entry: str) -> OpenPort:
     fields = spec.split("/")
     if len(fields) > 3:
         raise ValueError(f"cannot parse openport: {entry!r}")
-    port = fields[0]
+    port_match = _PORT.fullmatch(fields[0])
+    if port_match is None:
+        raise ValueError(f"cannot parse openport: {entry!r}")
+    first, last = port_match.groups()
+    lower, upper = port_range(int(first) if last is None else (int(first), int(last)))
+    port = str(lower) if lower == upper else f"{lower}:{upper}"
     protofam = fields[1] if len(fields) > 1 else ""
     interface = fields[2] if len(fields) > 2 else ""
 
@@ -448,14 +477,20 @@ def build_openport_rules(config: NftablesConfig) -> list[DportRule]:
     rules: list[DportRule] = []
     for entry in config.openports:
         parsed = parse_openport(entry)
+        family: Literal["ipv4", "ipv6"] | None = None
+        if parsed.addrfam != "inet":
+            family = "ipv4" if parsed.addrfam == "ip" else "ipv6"
         for proto in parsed.protocols:
             name = _openport_name(proto, parsed.port, parsed.interface)
+            if family is not None:
+                name = f"{name}_{family}"
             rules.append(
                 DportRule(
                     name=name,
                     proto=proto,
                     target="accept",
-                    addrfam=parsed.addrfam,
+                    addrfam="inet",
+                    match_family=family,
                     table=config.table_name,
                     chain="input_new",
                     dport=parsed.port,
