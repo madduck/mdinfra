@@ -1,6 +1,6 @@
 """The host stores one scaffold and a small include-based complete policy."""
 
-from mdinfra.nftables import NftablesConfig, bootstrap_files, managed_files
+from mdinfra.nftables import NftablesConfig, bootstrap_files, complete_policy_files
 from tests import template_env
 
 
@@ -37,13 +37,10 @@ def test_file_plan_installs_one_safe_baseline_and_a_wrapper() -> None:
     config = NftablesConfig(
         unwalled_ifaces=("lo", "eth0"), accept_all_icmp=True, accept_output=False
     )
-    planned = {item.path: item for item in managed_files(config, ())}
-    baseline_plan, helper, unit = bootstrap_files(config)
-    assert planned[baseline_plan.path] == baseline_plan
-    assert planned[helper.path] == helper
-    assert planned[unit.path] == unit
+    planned = {item.path: item for item in complete_policy_files(config, ())}
+    baseline_file, helper, unit = bootstrap_files(config)
+    assert helper.template == "nftables/policy.sh.j2"
     assert unit.context["config"] == config
-    baseline_file = planned["/etc/nftables/baseline.nft"]
     baseline = template_env.get_template(baseline_file.template).render(
         **baseline_file.context
     )

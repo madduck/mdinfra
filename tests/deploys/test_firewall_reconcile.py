@@ -84,7 +84,7 @@ def test_removes_stale_request_before_complete_application() -> None:
     state = _state(found=stale)
 
     def deploy() -> None:
-        with Firewall({"enforce_include_dir": False}):
+        with Firewall():
             pass
 
     add_deploy(state, deploy)

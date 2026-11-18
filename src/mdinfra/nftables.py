@@ -194,9 +194,6 @@ class NftablesConfig:
         chain_priority: The priority the filter chains hook at.
         enforce_entire_ruleset: Flush the whole ruleset on reload instead of
             only the managed table.
-        enforce_include_dir: Remove unmanaged ``*.nft`` files from ``include.d``.
-            Disabled by default to preserve files installed by other deployments.
-        autoreload: Reload the ruleset when a file changes.
         boot_enabled: Enable the nftables service at boot.
         table_name: The name of the managed table.
     """
@@ -213,8 +210,6 @@ class NftablesConfig:
     openports: tuple[str, ...] = field(default_factory=tuple)
     chain_priority: str = DEFAULT_CHAIN_PRIORITY
     enforce_entire_ruleset: bool = False
-    enforce_include_dir: bool = False
-    autoreload: bool = True
     boot_enabled: bool = True
     table_name: str = "filter"
 
@@ -244,8 +239,6 @@ class NftablesConfig:
             "openports",
             "chain_priority",
             "enforce_entire_ruleset",
-            "enforce_include_dir",
-            "autoreload",
             "boot_enabled",
             "table_name",
         }
@@ -275,8 +268,6 @@ class NftablesConfig:
             openports=tuple(openports),
             chain_priority=data.get("chain_priority", DEFAULT_CHAIN_PRIORITY),
             enforce_entire_ruleset=_as_bool(data, "enforce_entire_ruleset", False),
-            enforce_include_dir=_as_bool(data, "enforce_include_dir", False),
-            autoreload=_as_bool(data, "autoreload", True),
             boot_enabled=_as_bool(data, "boot_enabled", True),
             table_name=data.get("table_name", "filter"),
         )
@@ -335,7 +326,7 @@ SERVICE_FILE = f"/etc/systemd/system/{SERVICE_NAME}"
 def bootstrap_files(
     config: NftablesConfig,
 ) -> tuple[ManagedFile, ManagedFile, ManagedFile]:
-    """Return the baseline, activation helper and unit shared by both modes."""
+    """Return the baseline, activation helper and unit for the firewall context."""
     return (
         policy_file(
             f"{NFTABLES_DIR}/baseline.nft",
@@ -352,26 +343,6 @@ def bootstrap_files(
             group="root",
         ),
     )
-
-
-def managed_files(
-    config: NftablesConfig,
-    rules: tuple[DportRule, ...] | list[DportRule],
-) -> tuple[ManagedFile, ...]:
-    """Return the files the deployment installs for a host.
-
-    The activation helper and safe baseline precede the complete-policy
-    wrapper and includes. The service unit loads the selected policy.
-
-    Args:
-        config: The host configuration.
-        rules: The generated rules.
-
-    Returns:
-        The files to install, in install order.
-    """
-    baseline, helper, unit = bootstrap_files(config)
-    return (baseline, helper, *complete_policy_files(config, rules), unit)
 
 
 def complete_policy_files(

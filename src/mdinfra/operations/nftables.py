@@ -1,4 +1,4 @@
-"""Shared host operations for both nftables deploy modes."""
+"""Host operations for the firewall context."""
 
 from collections.abc import Callable
 

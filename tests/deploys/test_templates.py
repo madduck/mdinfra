@@ -13,7 +13,7 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.constants import CACHE_PATH
-from mdinfra.deploys import libvirt, mosh, motd, nftables
+from mdinfra.deploys import libvirt, mosh, motd
 from mdinfra.firewall import Firewall
 
 
@@ -21,7 +21,7 @@ from mdinfra.firewall import Firewall
     ("deployment", "deploy_kwargs", "template_name", "destination"),
     [
         (mosh.ensure, {}, "mosh/rule.j2", "/etc/nftables/include.d/21-mosh.nft"),
-        (nftables.ensure, {}, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
+        (Firewall, {}, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
         (
             libvirt.ensure_daemon,
             {"libvirt": {}},
@@ -81,6 +81,9 @@ def test_local_templates_use_pyinfra_context_and_loader(
         if deployment in (mosh.ensure, libvirt.ensure_daemon):
             with Firewall() as firewall:
                 deployment(firewall=firewall, **deploy_kwargs)
+        elif deployment is Firewall:
+            with Firewall(**deploy_kwargs):
+                pass
         else:
             deployment(**deploy_kwargs)
 

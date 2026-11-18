@@ -107,13 +107,6 @@ fi
         source = source.replace(original, str(replacement))
     helper.write_text(source, encoding="utf-8")
     helper.chmod(0o755)
-    systemctl = tmp_path / "systemctl"
-    systemctl.write_text(
-        f'#!/bin/sh\n[ "$*" = "restart nftables.service" ] && '
-        f"exec {quote(str(helper))} load\n",
-        encoding="utf-8",
-    )
-    systemctl.chmod(0o755)
     return host
 
 
@@ -145,34 +138,18 @@ def test_reboot_uses_last_accepted_snapshot_after_failure(
     assert host.current.readlink() == accepted
 
 
-def test_standalone_queue_is_applied_only_on_successful_load(
+def test_publish_replaces_snapshot_only_after_successful_load(
     policy_host: PolicyHost,
 ) -> None:
-    """Retry an unapplied draft without publishing it before nft succeeds."""
+    """Publish a private copy and remove the previous snapshot."""
     host = policy_host
     host.run("publish")
     first = host.current.readlink()
-    host.run("queue")
-    assert not (host.runtime / "pending").exists()
-    host.run("restart-pending")
-
     host.set_rule("second rule")
-    host.run("queue")
-    assert (host.runtime / "pending").is_symlink()
-    host.reboot()
-    assert "working rule" in host.applied()
-    assert host.current.readlink() == first
-
-    host.run("queue")
+    host.run("publish")
+    assert host.current.readlink() != first
+    assert not first.exists()
     host.set_rule("changed after validation")
-    host.run("restart-pending")
+    host.run("load")
     assert "second rule" in host.applied()
     assert "changed after validation" not in host.applied()
-    assert not first.exists()
-    assert not (host.runtime / "pending").exists()
-
-    host.set_rule("apply failure")
-    host.run("queue")
-    host.run("restart-pending", status=62)
-    assert "second rule" in host.applied()
-    assert not (host.runtime / "pending").exists()

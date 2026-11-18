@@ -46,8 +46,6 @@ class Firewall:
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
-            ``autoreload`` and ``enforce_include_dir`` control only the legacy
-            standalone deployment, not this context.
     """
 
     def __init__(self, nftables: dict[str, Any] | None = None) -> None:

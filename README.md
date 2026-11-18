@@ -244,8 +244,7 @@ The context owns every `*.nft` file in `/etc/nftables/include.d`. It removes
 files that the complete plan does not use. Put manually maintained rules in
 `/etc/nftables/local.d`. Both directories load only in the complete policy.
 Declare every service requirement on each run. Omitting a requirement removes
-it. The standalone deployment's `enforce_include_dir` and `autoreload` switches
-do not change the context's ownership or its two mandatory policy applications.
+it. Both policy applications run on every deployment.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
 `Write the complete firewall configuration`. Each file keeps its own content
@@ -293,17 +292,11 @@ Expect interruptions to new service connections and guest forwarding. Both
 policy applications still execute on an otherwise unchanged run. Stopping the
 systemd unit leaves the current firewall active.
 
-### nftables firewall
+### nftables configuration
 
-The `mdinfra.deploys.nftables` module manages the host firewall with nftables.
-Its `ensure` deployment installs the `nftables` package if it is missing. It
-leaves package upgrades to the host's package policy. It also writes the ruleset
-and installs and starts a systemd unit that loads the ruleset before the network
-comes up. The standalone deployment uses the same baseline, service unit, and
-include wrapper as the firewall context. It queues a validated snapshot for the
-unit to apply. An unchanged deploy compares the draft with the last accepted
-snapshot, so the deploy can retry a previous failure even when no file needs
-rewriting.
+The firewall context installs the `nftables` package if it is missing. It leaves
+package upgrades to the host's package policy. It also writes the ruleset and
+starts a systemd unit that loads the ruleset before the network comes up.
 
 Override `templates/nftables/baseline.j2` to change the scaffold. Override
 `templates/nftables/ruleset.j2` to change the complete policy wrapper. The
@@ -311,23 +304,24 @@ wrapper includes the baseline and the rule directories.
 
 For templates, Jinja searches `./templates` before the package templates. It
 uses the same search order for imports and includes. nftables trims whitespace
-around Jinja blocks and keeps trailing newlines. File changes can trigger a
-service restart. A change to the service unit also triggers a systemd daemon
-reload.
+around Jinja blocks and keeps trailing newlines. A change to the service unit
+triggers a systemd daemon reload.
 
 ```python
-from mdinfra.deploys import nftables
+from mdinfra.firewall import Firewall
 
-nftables.ensure(nftables={"openports": ["22/tcp SSH", "443/tcp HTTPS"]})
+with Firewall(nftables={"openports": ["22/tcp SSH", "443/tcp HTTPS"]}):
+    pass
 ```
 
 To use firewall settings from the inventory, pass them explicitly:
 
 ```python
 from pyinfra import host
-from mdinfra.deploys import nftables
+from mdinfra.firewall import Firewall
 
-nftables.ensure(nftables=host.data.get("nftables", {}))
+with Firewall(nftables=host.data.get("nftables", {})):
+    pass
 ```
 
 The ruleset is structured as follows: filter table with `input`, `output`, and
@@ -350,8 +344,6 @@ The `nftables` argument holds the firewall settings:
 | `openports` | `[]` | Ports to open (see below). |
 | `chain_priority` | `"filter - 1"` | Filter-chain hook priority. |
 | `enforce_entire_ruleset` | `false` | Flush all tables on reload. |
-| `enforce_include_dir` | `false` | Remove unmanaged includes (see below). |
-| `autoreload` | `true` | Restart for a changed or pending policy. |
 | `boot_enabled` | `true` | Enable the unit at boot. |
 | `table_name` | `"filter"` | The name of the managed table. |
 
@@ -359,18 +351,7 @@ Set `accept_incoming_proto41` to `true` to accept IPv6-in-IP from any source, or
 to a source address or network to restrict it. Set `enforce_entire_ruleset` to
 `true` to flush the whole ruleset on reload instead of only the managed table.
 
-By default, the deployment preserves files in `/etc/nftables/include.d` that it
-does not install. Set `enforce_include_dir` to `true` to remove unmanaged
-`*.nft` files from that directory. This also removes rules installed by other
-deployments. With `autoreload` enabled, removing an include restarts nftables.
-Without enforcement, rules remain after their configuration entries are removed
-or disabled. Remove those include files manually if needed.
-
-With `autoreload` disabled, an already running unit does not apply a queued
-snapshot until you reload or restart it. A reboot discards the queue. To apply
-local edits without running the deploy, run
-`sudo /usr/local/libexec/mdinfra-nftables-policy queue`, then run
-`sudo systemctl reload nftables.service`. A reload without a queued snapshot
+Run the deployment to apply changes to the editable policy. A service reload
 loads the selected policy, not the editable draft.
 
 The `nftables.openports` list holds the ports to open. Each entry is
@@ -383,7 +364,7 @@ Entries that produce the same filename are rejected.
 For example:
 
 ```python
-nftables.ensure(
+with Firewall(
     nftables={
         "reject_instead_of_drop": True,
         "openports": [
@@ -393,7 +374,8 @@ nftables.ensure(
             "51820/udp WireGuard",
         ],
     },
-)
+):
+    pass
 ```
 
 ### Mosh

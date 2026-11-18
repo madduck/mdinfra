@@ -7,12 +7,10 @@ import pytest
 from mdinfra.nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
-    POLICY_TOOL,
-    SERVICE_FILE,
     DportRule,
     NftablesConfig,
     build_openport_rules,
-    managed_files,
+    complete_policy_files,
     parse_openport,
 )
 
@@ -110,8 +108,6 @@ def test_config_defaults() -> None:
     assert config.openports == ()
     assert config.chain_priority == "filter - 1"
     assert config.enforce_entire_ruleset is False
-    assert config.enforce_include_dir is False
-    assert config.autoreload is True
     assert config.boot_enabled is True
     assert config.table_name == "filter"
 
@@ -132,8 +128,6 @@ def test_config_reads_host_data() -> None:
             "openports": ["22"],
             "chain_priority": "filter",
             "enforce_entire_ruleset": True,
-            "enforce_include_dir": True,
-            "autoreload": False,
             "boot_enabled": False,
             "table_name": "firewall",
         }
@@ -151,8 +145,6 @@ def test_config_reads_host_data() -> None:
     assert config.openports == ("22",)
     assert config.chain_priority == "filter"
     assert config.enforce_entire_ruleset is True
-    assert config.enforce_include_dir is True
-    assert config.autoreload is False
     assert config.boot_enabled is False
     assert config.table_name == "firewall"
 
@@ -169,12 +161,11 @@ def test_config_rejects_non_boolean() -> None:
         NftablesConfig.from_host_data({"accept_output": "yes"})
 
 
-def test_config_rejects_non_boolean_enforce_include_dir() -> None:
-    """Include-directory enforcement requires a boolean value."""
-    with pytest.raises(
-        ValueError, match="nftables.enforce_include_dir must be a boolean"
-    ):
-        NftablesConfig.from_host_data({"enforce_include_dir": "yes"})
+@pytest.mark.parametrize("key", ["enforce_include_dir", "autoreload"])
+def test_config_rejects_standalone_options(key: str) -> None:
+    """Settings for the removed standalone deployment are not accepted."""
+    with pytest.raises(ValueError, match=f"unknown nftables host data keys: {key}"):
+        NftablesConfig.from_host_data({key: True})
 
 
 def test_config_rejects_old_mosh_option() -> None:
@@ -403,7 +394,7 @@ def test_build_openport_rules_uses_interface_in_the_name() -> None:
     assert rules[0].comment == "web"
 
 
-# -- managed_files ----------------------------------------------------------
+# -- complete_policy_files --------------------------------------------------
 
 
 def test_family_specific_ports_target_the_inet_chain() -> None:
@@ -422,36 +413,33 @@ def test_file_plan_rejects_colliding_port_rules() -> None:
     """Do not silently overwrite a rule with the same destination path."""
     config = NftablesConfig(openports=("80/tcp/eth-0", "80/tcp/eth_0"))
     with pytest.raises(ValueError, match="Duplicate nftables file"):
-        managed_files(config, build_openport_rules(config))
+        complete_policy_files(config, build_openport_rules(config))
 
 
-def test_managed_files_default_set() -> None:
-    """The default plan holds the scaffold, accounting, and SSH rules."""
+def test_complete_policy_files_default_set() -> None:
+    """The complete plan holds the wrapper, accounting, and SSH rules."""
     config = NftablesConfig.from_host_data({})
-    paths = [managed.path for managed in managed_files(config, ())]
+    paths = [managed.path for managed in complete_policy_files(config, ())]
 
     assert paths == [
-        f"{NFTABLES_DIR}/baseline.nft",
-        POLICY_TOOL,
         f"{NFTABLES_DIR}/ruleset.nft",
         f"{INCLUDE_DIR}/00-accounting.nft",
         f"{INCLUDE_DIR}/20-ssh.nft",
-        SERVICE_FILE,
     ]
 
 
-def test_managed_files_optional_rules() -> None:
+def test_complete_policy_files_optional_rules() -> None:
     """The proto41 rule is optional and SSH can be disabled."""
     config = NftablesConfig.from_host_data(
         {"accept_incoming_proto41": True, "accept_incoming_ssh": False}
     )
-    paths = [managed.path for managed in managed_files(config, ())]
+    paths = [managed.path for managed in complete_policy_files(config, ())]
 
     assert f"{INCLUDE_DIR}/10-proto41.nft" in paths
     assert f"{INCLUDE_DIR}/20-ssh.nft" not in paths
 
 
-def test_managed_files_includes_generated_rules() -> None:
+def test_complete_policy_files_includes_generated_rules() -> None:
     """Generated rules are planned into include.d."""
     config = NftablesConfig.from_host_data({})
     rule = DportRule(
@@ -464,6 +452,6 @@ def test_managed_files_includes_generated_rules() -> None:
         dport="22",
     )
 
-    managed = {m.path: m for m in managed_files(config, (rule,))}
+    managed = {m.path: m for m in complete_policy_files(config, (rule,))}
 
     assert managed[f"{INCLUDE_DIR}/{rule.filename}"].template == "nftables/rule.j2"
