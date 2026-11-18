@@ -137,8 +137,9 @@ mask operation is idempotent, so running the deployment again does nothing.
 `mdinfra.deploys.motd.ensure()` installs a root-owned hook in
 `/etc/update-motd.d`. The hook prints `/var/cache/mdinfra/motd`, or prints
 nothing if it cannot read that file. The `mdinfra` account owns the cache
-directory, not the executable hook. Override `templates/motd.j2` to change the
-message.
+directory, not the executable hook. If root starts the hook, it reads the cache
+as `mdinfra`, so a link in that directory cannot grant root read access.
+Override `templates/motd.j2` to change the message.
 
 ### Root configuration
 
