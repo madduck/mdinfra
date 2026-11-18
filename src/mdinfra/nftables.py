@@ -308,7 +308,7 @@ def policy_file(path: str, template: str, context: Mapping[str, Any]) -> Managed
 #: The directory that holds the managed nftables configuration.
 NFTABLES_DIR = "/etc/nftables"
 
-#: The directory that holds the runtime policy selector.
+#: The directory that records the last policy applied on this boot.
 RUNTIME_DIR = "/run/nftables"
 
 #: Persistent copies of the last complete policy that nftables accepted.

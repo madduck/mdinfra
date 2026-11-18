@@ -190,9 +190,9 @@ def test_service_loads_before_network() -> None:
     assert "Before=network-pre.target shutdown.target" in rendered
     assert rendered.count("ExecStart=") == 1
     assert "RuntimeDirectory=nftables" in rendered
-    assert "RuntimeDirectoryPreserve=yes" in rendered
+    assert "RuntimeDirectoryPreserve=yes" not in rendered
     assert f"RequiresMountsFor={STATE_DIR}" in rendered
-    assert f"ExecStart={POLICY_TOOL} load" in rendered
+    assert f"ExecStart={POLICY_TOOL} start" in rendered
     assert f"ExecReload={POLICY_TOOL} load" in rendered
     assert "ExecStop=" not in rendered
     ruleset = _ruleset()

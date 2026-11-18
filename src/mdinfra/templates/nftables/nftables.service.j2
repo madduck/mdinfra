@@ -3,8 +3,8 @@
 
     This unit loads the ruleset before the network comes up. It replaces the
     managed tables in one nftables transaction. On boot it loads the last
-    published snapshot or the baseline if there is none. Restarts preserve the
-    runtime selection. Stopping the unit leaves protection active.
+    published snapshot or the baseline if there is none. Stopping the unit
+    clears the runtime marker but leaves protection active.
 
     Context:
         config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
@@ -24,8 +24,7 @@ RemainAfterExit=yes
 ProtectHome=true
 ProtectSystem=full
 RuntimeDirectory=nftables
-RuntimeDirectoryPreserve=yes
-ExecStart=/usr/local/libexec/mdinfra-nftables-policy load
+ExecStart=/usr/local/libexec/mdinfra-nftables-policy start
 ExecReload=/usr/local/libexec/mdinfra-nftables-policy load
 
 [Install]

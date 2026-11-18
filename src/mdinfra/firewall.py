@@ -1,4 +1,4 @@
-"""Collect host-local network requirements between two firewall applications."""
+"""Collect host-local network requirements for a single firewall application."""
 
 from __future__ import annotations
 
@@ -31,18 +31,15 @@ from .util import ManagedFile
 
 
 class Firewall:
-    """Apply a safe baseline, collect requirements, then apply them together.
+    """Collect requirements and apply the verified complete policy on exit.
 
     Create one instance inside the deployment for each host. Configuration is
     passed explicitly, not read from inventory data. The context owns every
     ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
-    only with the complete policy. Both policy boundaries always execute.
-    The complete policy includes the baseline at load time.
-    ``/run/nftables/active.nft`` selects the baseline until the complete policy
-    applies successfully. A reboot loads the last successful complete-policy
-    snapshot, or the baseline if none exists. Complete-policy files share one
-    write operation, with per-file comparisons and diffs. Baseline writes and
-    policy applications remain separate.
+    only with the complete policy. The live policy stays in place until the
+    complete policy applies successfully. The service loads the last accepted
+    complete policy, or the baseline if none exists. Complete-policy files
+    share one write operation, with per-file comparisons and diffs.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -58,7 +55,7 @@ class Firewall:
         self._after_apply: dict[str, Callable[[], None]] = {}
 
     def __enter__(self) -> Firewall:
-        """Schedule the baseline before any operations in the context body."""
+        """Start collecting firewall requirements for the current host."""
         if self._entered:
             raise RuntimeError(_("This firewall context was already entered"))
         current: Host = ctx_host.get()  # type: ignore[no-untyped-call]
@@ -67,15 +64,6 @@ class Firewall:
         self._host = current
         self._entered = True
         current.data._mdinfra_firewall_active = True
-        try:
-            with current.arguments(  # type: ignore[call-arg]
-                _ignore_errors=False, _continue_on_error=False
-            ):
-                self._baseline()
-        except BaseException:
-            self._closed = True
-            current.data._mdinfra_firewall_active = False
-            raise
         return self
 
     def __exit__(
@@ -222,29 +210,6 @@ class Firewall:
         if ctx_host.get() is not self._host:  # type: ignore[no-untyped-call]
             raise RuntimeError(_("The firewall context belongs to another host"))
 
-    def _baseline(self) -> None:
-        install_support()
-        baseline, helper, unit_file = bootstrap_files(self._config)
-        write_template(baseline, sudo=True, trim=True)
-        write_template(helper, sudo=True, trim=True)
-        unit = write_template(unit_file, sudo=True, trim=True)
-        server.shell(
-            name="Validate and select the baseline firewall",
-            commands=f"{POLICY_TOOL} baseline",
-            _sudo=True,
-        )
-        systemd.daemon_reload(
-            name="Load the firewall unit", _if=any_changed(unit), _sudo=True
-        )
-        systemd.service(
-            name="Apply the baseline firewall",
-            service=SERVICE_NAME,
-            running=True,
-            restarted=True,
-            enabled=self._config.boot_enabled,
-            _sudo=True,
-        )
-
     def _finalise(self) -> None:
         config = self._config
         planned = {
@@ -259,6 +224,14 @@ class Firewall:
                 )
             planned[fragment.path] = fragment
         complete = tuple(planned[path] for path in sorted(planned))
+        baseline, helper, unit_file = bootstrap_files(config)
+        install_support()
+        write_template(baseline, sudo=True, trim=True)
+        write_template(helper, sudo=True, trim=True)
+        unit = write_template(unit_file, sudo=True, trim=True)
+        systemd.daemon_reload(
+            name="Load the firewall unit", _if=any_changed(unit), _sudo=True
+        )
         write_files(
             name=_("Write the complete firewall configuration"),
             managed_files=complete,
@@ -271,6 +244,14 @@ class Firewall:
             name="Validate, apply, and select the complete firewall",
             commands=f"{POLICY_TOOL} publish",
             _if=no_failed_operations(self._host),
+            _sudo=True,
+        )
+        systemd.service(
+            name="Ensure the firewall service is running",
+            service=SERVICE_NAME,
+            running=True,
+            enabled=config.boot_enabled,
+            _if=any_changed(applied),
             _sudo=True,
         )
         with self._host.arguments(_if=[any_changed(applied)]):  # type: ignore[call-arg]

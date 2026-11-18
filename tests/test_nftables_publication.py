@@ -46,10 +46,10 @@ class PolicyHost:
         assert result.returncode == status, result.stderr
 
     def reboot(self) -> None:
-        """Clear temporary selectors and start the unit's load action."""
+        """Clear the runtime marker and start the service."""
         for path in self.runtime.iterdir():
             path.unlink()
-        self.run("load")
+        self.run("start")
 
     def set_rule(self, text: str) -> None:
         """Edit a local rule in the draft directory."""
@@ -116,7 +116,7 @@ fi
 def test_reboot_uses_last_accepted_snapshot_after_failure(
     policy_host: PolicyHost, bad_rule: str, status: int
 ) -> None:
-    """Load baseline on restart and ignore a failed draft after reboot."""
+    """Leave the live policy and the last accepted snapshot in place on failure."""
     host = policy_host
     host.reboot()
     assert host.applied() == "baseline\n"
@@ -124,18 +124,29 @@ def test_reboot_uses_last_accepted_snapshot_after_failure(
     accepted = host.current.readlink()
     original = host.applied()
 
-    host.run("baseline")
-    host.run("load")
-    assert host.applied() == "baseline\n"
     host.set_rule(bad_rule)
     host.run("publish", status=status)
+    assert host.applied() == original
     assert host.current.readlink() == accepted
     assert set(accepted.parent.glob("policy.*")) == {accepted}
-    assert (host.runtime / "active.nft").readlink() == host.draft / "baseline.nft"
+    host.run("load")
+    assert host.applied() == original
     (host.draft / "baseline.nft").write_text("edited baseline\n", encoding="utf-8")
     host.reboot()
     assert host.applied() == original
     assert host.current.readlink() == accepted
+
+
+def test_start_after_publish_does_not_load_twice(policy_host: PolicyHost) -> None:
+    """Start the service without loading a policy that publication just applied."""
+    host = policy_host
+    host.run("publish")
+    applied = host.root / "applied"
+    applied.unlink()
+    host.run("start")
+    assert not applied.exists()
+    host.reboot()
+    assert "working rule" in host.applied()
 
 
 def test_publish_replaces_snapshot_only_after_successful_load(

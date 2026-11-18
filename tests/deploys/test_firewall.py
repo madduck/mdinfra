@@ -1,4 +1,4 @@
-"""Tests for the host-local firewall context and its two policy boundaries."""
+"""Tests for the host-local firewall context and its final policy load."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from mdinfra.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
 
 
-def test_applies_baseline_before_services_and_complete_policy_after(
+def test_applies_complete_policy_after_services(
     state: State,
     host: Host,
 ) -> None:
@@ -42,14 +42,11 @@ def test_applies_baseline_before_services_and_complete_policy_after(
         run_ops(state)
 
     commands = cast(FakeConnector, host.connector).executed_commands
-    baseline = next(
-        i
-        for i, cmd in enumerate(commands)
-        if "systemctl start nftables" in cmd or "systemctl restart nftables" in cmd
-    )
     service = commands.index("install-service")
     final = commands.index(f"{POLICY_TOOL} publish")
-    assert baseline < service < final
+    start = commands.index("systemctl start nftables.service")
+    assert service < final < start
+    assert "systemctl restart nftables.service" not in commands
     assert state.results[host].error_ops == 0
     baseline_text = uploaded["/etc/nftables/baseline.nft"]
     complete = uploaded["/etc/nftables/ruleset.nft"]
@@ -66,7 +63,7 @@ def test_applies_baseline_before_services_and_complete_policy_after(
     rules = uploaded["/etc/nftables/include.d/50-syncthing_sync.nft"]
     assert rules.count("tcp dport 22000") == 1
     assert "add rule inet firewall input_new" in rules
-    assert commands.index(f"{POLICY_TOOL} baseline") < baseline
+    assert f"{POLICY_TOOL} baseline" not in commands
     assert not any(cmd.startswith("install ") for cmd in commands)
 
 
@@ -148,7 +145,9 @@ def test_rejects_invalid_ports(state: State, port: int | tuple[int, int]) -> Non
     add_deploy(state, deploy)
 
 
-def test_ignored_service_failure_keeps_baseline(state: State, host: Host) -> None:
+def test_ignored_service_failure_leaves_firewall_alone(
+    state: State, host: Host
+) -> None:
     """Even an ignored error must not activate the collected exceptions."""
     original = FakeConnector.run_shell_command
 
@@ -165,5 +164,6 @@ def test_ignored_service_failure_keeps_baseline(state: State, host: Host) -> Non
         add_deploy(state, deploy)
         run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
-    assert f"{POLICY_TOOL} baseline" in commands
     assert f"{POLICY_TOOL} publish" not in commands
+    assert "systemctl start nftables.service" not in commands
+    assert "systemctl restart nftables.service" not in commands

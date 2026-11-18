@@ -7,6 +7,8 @@ source=/etc/nftables
 state=/var/lib/mdinfra-nftables
 runtime=/run/nftables
 nft=/usr/sbin/nft
+current=$state/current
+active=$runtime/active.nft
 
 exec 9>"$state/lock"
 flock -x 9
@@ -17,10 +19,10 @@ replace_link() {
 }
 
 prune() {
-    current=$(readlink "$state/current" || :)
+    published=$(readlink "$current" || :)
     for generation in "$state"/policy.*; do
         [ -d "$generation" ] || continue
-        if [ "$generation" != "$current" ]; then
+        if [ "$generation" != "$published" ]; then
             rm -rf -- "$generation"
         fi
     done
@@ -34,28 +36,31 @@ stage() {
     (cd "$candidate" && "$nft" --check -f ruleset.nft)
 }
 
-apply() {
-    (cd "$candidate" && "$nft" -f ruleset.nft)
-    replace_link "$candidate" "$state/current"
-    replace_link "$state/current/ruleset.nft" "$runtime/active.nft"
+is_active() {
+    [ -f "$current/ruleset.nft" ] &&
+        [ "$(readlink "$active" || :)" = "$(readlink "$current")/ruleset.nft" ]
+}
+
+load() {
+    if [ -f "$current/ruleset.nft" ]; then
+        (cd "$current" && "$nft" -f ruleset.nft)
+        replace_link "$(readlink "$current")/ruleset.nft" "$active"
+    else
+        (cd "$source" && "$nft" -f baseline.nft)
+    fi
 }
 
 case "$1" in
-    baseline)
-        (cd "$source" && "$nft" --check -f baseline.nft)
-        replace_link "$source/baseline.nft" "$runtime/active.nft"
-        ;;
     publish)
         stage
-        apply
+        (cd "$candidate" && "$nft" -f ruleset.nft)
+        replace_link "$candidate" "$current"
+        replace_link "$candidate/ruleset.nft" "$active"
         ;;
-    load)
-        if [ "$(readlink "$runtime/active.nft" || :)" = "$source/baseline.nft" ] \
-            || [ ! -f "$state/current/ruleset.nft" ]; then
-            (cd "$source" && "$nft" -f baseline.nft)
-        else
-            (cd "$state/current" && "$nft" -f ruleset.nft)
-        fi
+    start)
+        # The deploy starts the unit after applying the accepted snapshot itself.
+        is_active || load
         ;;
+    load) load ;;
     *) exit 2 ;;
 esac

@@ -16,8 +16,8 @@ from .nftables_support import executed_commands as _commands
 from .nftables_support import fake_state as _state
 
 
-def test_unchanged_files_still_apply_both_policies() -> None:
-    """Replace the runtime baseline even when complete-policy files match."""
+def test_unchanged_files_still_call_publish() -> None:
+    """Reconcile the snapshot even when the managed files match."""
     uploaded: dict[str, str] = {}
     original = FakeConnector.put_file
 
@@ -41,7 +41,7 @@ def test_unchanged_files_still_apply_both_policies() -> None:
         run_ops(second)
     assert uploaded == {}
     commands = _commands(second)
-    assert commands.count("systemctl restart nftables.service") == 1
+    assert "systemctl restart nftables.service" not in commands
     assert commands.count(f"{POLICY_TOOL} publish") == 1
     assert "systemctl daemon-reload" not in commands
 

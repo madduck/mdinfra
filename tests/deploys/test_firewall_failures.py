@@ -22,16 +22,15 @@ from mdinfra.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
 
 
-def test_failed_entry_releases_host(state: State) -> None:
+def test_failed_finalisation_releases_host(state: State) -> None:
     """A scheduling error must not leave the host marked as active."""
 
     def deploy() -> None:
-        firewall = Firewall()
-        with patch.object(
-            firewall, "_baseline", side_effect=ValueError("broken baseline")
+        with patch(
+            "mdinfra.firewall.bootstrap_files", side_effect=ValueError("broken setup")
         ):
-            with pytest.raises(ValueError, match="broken baseline"):
-                with firewall:
+            with pytest.raises(ValueError, match="broken setup"):
+                with Firewall():
                     pass
         with Firewall():
             pass
@@ -90,7 +89,7 @@ def test_requests_validate_lifecycle_protocol_and_ranges(state: State) -> None:
 
 
 @pytest.mark.parametrize("failure", ["upload", "permissions"])
-def test_failed_batch_stops_writes_and_keeps_baseline(
+def test_failed_batch_stops_writes_and_leaves_firewall_alone(
     state: State, host: Host, failure: str
 ) -> None:
     """A partial batch failure cannot apply the policy or run callbacks."""
@@ -135,5 +134,6 @@ def test_failed_batch_stops_writes_and_keeps_baseline(
     commands = cast(FakeConnector, host.connector).executed_commands
     assert state.results[host].error_ops == 1
     assert "restore-after-batch" not in commands
-    assert f"{POLICY_TOOL} baseline" in commands
     assert f"{POLICY_TOOL} publish" not in commands
+    assert "systemctl start nftables.service" not in commands
+    assert "systemctl restart nftables.service" not in commands

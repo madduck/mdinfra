@@ -173,9 +173,10 @@ An omitted or empty alias mapping installs no scripts.
 ### Firewall context
 
 `mdinfra.firewall.Firewall` collects network requirements for one host. Create
-it inside your deployment function. Entering the context schedules a baseline
-policy before the operations in the body. Exiting schedules the complete policy.
-These are normal Pyinfra operations, with normal ordering and dry-run output.
+it inside your deployment function. The context schedules the complete policy
+after the operations in the body. The live firewall stays in place until
+nftables accepts the complete policy. On a fresh host, keep other network
+protection in place until the deploy applies its policy.
 
 ```python
 from pyinfra.api.deploy import deploy
@@ -246,7 +247,7 @@ The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
 to list the directory and remove files that the complete plan does not use. Put
 manually maintained rules in `/etc/nftables/local.d`. Both directories load only
 in the complete policy. Declare every service requirement on each run. Omitting
-a requirement removes it. Both policy applications run on every deployment.
+a requirement removes it.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
 `Write the complete firewall configuration`. Each file keeps its own content
@@ -270,29 +271,25 @@ rule directories load. The scaffold is not expanded again. The baseline's
 management and outgoing defaults follow the extension chains, so they do not
 bypass SSH source tracking or explicit service rules.
 
-On context entry, `/run/nftables/active.nft` selects the baseline. At the end,
-the deploy copies the complete policy and its include directories to a private
-snapshot under `/var/lib/mdinfra-nftables`. It validates and applies that copy.
-Only then does it switch `/var/lib/mdinfra-nftables/current` to the new copy and
-select it for service restarts. Both policies replace the managed tables in one
-nftables transaction.
+At the end, the deploy copies the complete policy and its include directories to
+a private snapshot under `/var/lib/mdinfra-nftables`. The deploy runs
+`nft --check` on the copy before it applies the policy in one nftables
+transaction. After a successful load, it points
+`/var/lib/mdinfra-nftables/current` to that snapshot.
 
-A failure, including an ignored service error, prevents publication. After a
-failure following baseline activation, service restarts keep loading the
-baseline. A reboot clears the runtime selector. The service then loads the last
-complete snapshot that nftables accepted, or the baseline if none exists. A
-Python exception in the context body prevents finalisation. It does not undo
-previously scheduled operations.
+If a service operation fails, even with `_ignore_errors`, the deploy does not
+apply the policy. If validation or the nftables load fails, the live policy and
+the last accepted snapshot stay in place. On reboot, the service loads the last
+accepted snapshot, or the baseline if none exists. A Python exception in the
+context body prevents finalisation. It does not undo previously scheduled
+operations.
 
 Use `./` include paths relative to the policy root. Keep included files under
 `local.d` or `include.d` so the snapshot captures them. An absolute include can
 read a file outside the snapshot and change what the service loads after reboot.
 Keep the baseline self-contained.
 
-Every run temporarily removes service exceptions, even when all files match.
-Expect interruptions to new service connections and guest forwarding. Both
-policy applications still execute on an otherwise unchanged run. Stopping the
-systemd unit leaves the current firewall active.
+Stopping the systemd unit leaves the current firewall active.
 
 ### nftables configuration
 
@@ -566,8 +563,7 @@ The deployment reloads systemd when either integration unit changes. If libvirt
 runs when the deployment changes its backend or installs hooks, restart the
 daemon during a maintenance window to activate them. With full-ruleset
 enforcement, the restoration service restarts the daemon as part of recovery.
-The baseline temporarily blocks new forwarded connections. Service restarts and
-firewall changes can interrupt guest traffic.
+Service restarts and firewall changes can interrupt guest traffic.
 
 ## Legalese
 

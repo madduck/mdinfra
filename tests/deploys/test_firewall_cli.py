@@ -13,7 +13,7 @@ import pytest
 def test_cli_orders_heterogeneous_hosts(
     tmp_path: Path, dry: bool, enforce_entire_ruleset: bool
 ) -> None:
-    """Keep both policy boundaries ordered with host-specific service lists."""
+    """Keep final policy application ordered with host-specific service lists."""
     inventory = tmp_path / "inventory.py"
     inventory.write_text(
         'hosts = [(name, {"fake_delay": 0, "fake_delay_jitter": 0})\n'
@@ -51,7 +51,7 @@ def test_cli_orders_heterogeneous_hosts(
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "Apply the baseline firewall" in result.stderr
+    assert "Apply the baseline firewall" not in result.stderr
     assert "Validate, apply, and select the complete firewall" in result.stderr
     assert "Restore the libvirt firewall integration" in result.stderr
     assert result.stderr.index(
@@ -70,7 +70,7 @@ def test_cli_orders_heterogeneous_hosts(
         assert not any("Write /etc/nftables/include.d/" in name for name in names)
         assert not any("Write /etc/nftables/ruleset.nft" in name for name in names)
         assert (
-            names.index("Apply the baseline firewall")
-            < names.index("Write the complete firewall configuration")
+            names.index("Write the complete firewall configuration")
             < names.index("Validate, apply, and select the complete firewall")
+            < names.index("Ensure the firewall service is running")
         )
