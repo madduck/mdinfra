@@ -266,9 +266,9 @@ The host stores the scaffold once, in `/etc/nftables/baseline.nft`. With default
 settings, `/etc/nftables/ruleset.nft` contains only these nftables includes:
 
 ```nft
-include "/etc/nftables/baseline.nft"
-include "/etc/nftables/local.d/*.nft"
-include "/etc/nftables/include.d/*.nft"
+include "./baseline.nft"
+include "./local.d/*.nft"
+include "./include.d/*.nft"
 ```
 
 Non-default interface, outgoing, or ICMP settings add small overrides before the
@@ -276,22 +276,25 @@ rule directories load. The scaffold is not expanded again. The baseline's
 management and outgoing defaults follow the extension chains, so they do not
 bypass SSH source tracking or explicit service rules.
 
-The systemd unit loads `/run/nftables/active.nft`. This runtime symlink points
-to `/etc/nftables/baseline.nft` on context entry. The complete policy is
-validated and applied before the symlink switches atomically to
-`/etc/nftables/ruleset.nft`. Both policies replace the managed tables in one
+On context entry, `/run/nftables/active.nft` selects the baseline. At the end,
+the deploy copies the complete policy and its include directories to a private
+snapshot under `/var/lib/mdinfra-nftables`. It validates and applies that copy.
+Only then does it switch `/var/lib/mdinfra-nftables/current` to the new copy and
+select it for service restarts. Both policies replace the managed tables in one
 nftables transaction.
 
-The systemd unit creates `/run/nftables` and preserves the selector across
-service stops and restarts. A reboot clears this runtime directory. When the
-selector is absent, the unit creates it with `/etc/nftables/ruleset.nft` as its
-target before loading the firewall.
+A failure, including an ignored service error, prevents publication. After a
+failure following baseline activation, service restarts keep loading the
+baseline. A reboot clears the runtime selector. The service then loads the last
+complete snapshot that nftables accepted, or the baseline if none exists. A
+Python exception in the context body prevents finalisation. It does not undo
+previously scheduled operations.
 
-A failed operation, including an ignored service error, prevents final
-application. After a failure following baseline activation, the baseline remains
-selected until the next successful deployment or reboot. A Python exception in
-the body prevents finalisation. It does not undo previously scheduled
-operations.
+For local rules and template overrides, use `./` include paths relative to the
+policy root. Keep included files under `local.d` or `include.d`. Replace old
+absolute includes such as `/etc/nftables/baseline.nft` with `./baseline.nft`. An
+absolute include outside the snapshot still reads its original file, so it can
+change what the service loads after reboot. Keep the baseline self-contained.
 
 Every run temporarily removes service exceptions, even when all files match.
 Expect interruptions to new service connections and guest forwarding. Both
@@ -305,8 +308,10 @@ Its `ensure` deployment installs the `nftables` package if it is missing. It
 leaves package upgrades to the host's package policy. It also writes the ruleset
 and installs and starts a systemd unit that loads the ruleset before the network
 comes up. The standalone deployment uses the same baseline, service unit, and
-include wrapper as the firewall context, and selects `/etc/nftables/ruleset.nft`
-through `/run/nftables/active.nft`.
+include wrapper as the firewall context. It queues a validated snapshot for the
+unit to apply. An unchanged deploy compares the draft with the last accepted
+snapshot, so the deploy can retry a previous failure even when no file needs
+rewriting.
 
 Move full-scaffold template overrides from `templates/nftables/ruleset.j2` to
 `templates/nftables/baseline.j2`. Keep wrapper overrides in `ruleset.j2` and use
@@ -357,7 +362,7 @@ The `nftables` argument holds the firewall settings:
 | `chain_priority` | `"filter - 1"` | Filter-chain hook priority. |
 | `enforce_entire_ruleset` | `false` | Flush all tables on reload. |
 | `enforce_include_dir` | `false` | Remove unmanaged includes (see below). |
-| `autoreload` | `true` | Restart the unit on file changes. |
+| `autoreload` | `true` | Restart for a changed or pending policy. |
 | `boot_enabled` | `true` | Enable the unit at boot. |
 | `table_name` | `"filter"` | The name of the managed table. |
 
@@ -371,6 +376,13 @@ does not install. Set `enforce_include_dir` to `true` to remove unmanaged
 deployments. With `autoreload` enabled, removing an include restarts nftables.
 Without enforcement, rules remain after their configuration entries are removed
 or disabled. Remove those include files manually if needed.
+
+With `autoreload` disabled, an already running unit does not apply a queued
+snapshot until you reload or restart it. A reboot discards the queue. To apply
+local edits without running the deploy, run
+`sudo /usr/local/libexec/mdinfra-nftables-policy queue`, then run
+`sudo systemctl reload nftables.service`. A reload without a queued snapshot
+loads the selected policy, not the editable draft.
 
 The `nftables.openports` list holds the ports to open. Each entry is
 `port[/protocol[/interface]] [comment]`, where `protocol` is `tcp`, `udp`, a
@@ -398,6 +410,26 @@ nftables.ensure(
     },
 )
 ```
+
+### Validate firewall recovery on a disposable host
+
+Use a Debian guest with a console and a snapshot you can restore. Do not run
+this check on a production host. Deploy with `Firewall` and an explicit port
+request. Verify that `nft list ruleset` shows the request and that
+`/var/lib/mdinfra-nftables/current` points to a policy snapshot.
+
+Add an invalid rule to `local.d` and run the same deploy again. The deploy must
+fail, and the snapshot link must not change. Before reboot, restart nftables and
+check that it still loads the baseline. Reboot through the console. The service
+must load the previous complete policy, including the port request. Remove the
+invalid rule and check that the next deploy succeeds.
+
+For timing, run the same deployment again without changes. Time the whole
+command. To measure the baseline window, schedule
+`logger -t mdinfra-timing baseline` as the first operation inside the context.
+Schedule `logger -t mdinfra-timing complete` from an `after_apply` callback.
+Compare the timestamps with `journalctl -t mdinfra-timing -o short-monotonic`.
+Repeat on the same guest with the same configuration.
 
 ### Mosh
 

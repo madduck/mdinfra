@@ -1,0 +1,89 @@
+#!/bin/sh
+# The draft can change during deployment. Load and publish only a private copy.
+set -eu
+umask 077
+
+source=/etc/nftables
+state=/var/lib/mdinfra-nftables
+runtime=/run/nftables
+nft=/usr/sbin/nft
+
+# Do not hold the lock while waiting for systemd: its load command takes it.
+if [ "$1" = restart-pending ]; then
+    if [ -L "$runtime/pending" ]; then
+        systemctl restart nftables.service
+    fi
+    exit
+fi
+exec 9>"$state/lock"
+flock -x 9
+
+replace_link() {
+    ln -sfn -- "$1" "$2.next"
+    mv -fT -- "$2.next" "$2"
+}
+
+prune() {
+    current=$(readlink "$state/current" || :)
+    pending=$(readlink "$runtime/pending" || :)
+    for generation in "$state"/policy.*; do
+        [ -d "$generation" ] || continue
+        if [ "$generation" != "$current" ] && [ "$generation" != "$pending" ]; then
+            rm -rf -- "$generation"
+        fi
+    done
+}
+trap prune EXIT
+
+same_policy() {
+    [ "$(readlink "$runtime/active.nft" || :)" != "$source/baseline.nft" ] || return 1
+    for part in baseline.nft ruleset.nft local.d include.d; do
+        diff -qr -- "$source/$part" "$state/current/$part" >/dev/null 2>&1 || return 1
+    done
+}
+
+stage() {
+    candidate=$(mktemp -d "$state/policy.XXXXXX")
+    cp -RL -- "$source/baseline.nft" "$source/ruleset.nft" \
+        "$source/local.d" "$source/include.d" "$candidate/"
+    (cd "$candidate" && "$nft" --check -f ruleset.nft)
+}
+
+apply() {
+    (cd "$candidate" && "$nft" -f ruleset.nft)
+    replace_link "$candidate" "$state/current"
+    replace_link "$state/current/ruleset.nft" "$runtime/active.nft"
+}
+
+case "$1" in
+    baseline)
+        rm -f -- "$runtime/pending"
+        (cd "$source" && "$nft" --check -f baseline.nft)
+        replace_link "$source/baseline.nft" "$runtime/active.nft"
+        ;;
+    publish)
+        rm -f -- "$runtime/pending"
+        stage
+        apply
+        ;;
+    queue)
+        rm -f -- "$runtime/pending"
+        if ! same_policy; then
+            stage
+            replace_link "$candidate" "$runtime/pending"
+        fi
+        ;;
+    load)
+        if [ -L "$runtime/pending" ]; then
+            candidate=$(readlink "$runtime/pending")
+            rm -f -- "$runtime/pending"
+            apply
+        elif [ "$(readlink "$runtime/active.nft" || :)" = "$source/baseline.nft" ] \
+            || [ ! -f "$state/current/ruleset.nft" ]; then
+            (cd "$source" && "$nft" -f baseline.nft)
+        else
+            (cd "$state/current" && "$nft" -f ruleset.nft)
+        fi
+        ;;
+    *) exit 2 ;;
+esac

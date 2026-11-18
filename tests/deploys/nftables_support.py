@@ -43,20 +43,15 @@ def fake_state(
     for path, content in (contents or {}).items():
         checksum = hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()
         responses[f"sha1sum {path}"] = f"{checksum}  {path}"
-        group, mode = (
-            ("root", "-rw-r--r--")
-            if path.endswith(".service")
-            else ("adm", "-rw-rw----")
-        )
+        if path.endswith(".service"):
+            group, mode = "root", "-rw-r--r--"
+        elif path.startswith("/usr/local/libexec/"):
+            group, mode = "root", "-rwxr-xr-x"
+        else:
+            group, mode = "adm", "-rw-rw----"
         responses[re.compile(rf"stat .*{re.escape(path)}")] = (
             f"user=root group={group} mode={mode} "
             f"atime=0 mtime=0 ctime=0 size={len(content.encode())} '{path}'"
-        )
-    if contents:
-        responses[re.compile(r"stat .* /run/nftables/active\.nft")] = (
-            "user=root group=root mode=lrwxrwxrwx "
-            "atime=0 mtime=0 ctime=0 size=25 "
-            "'/run/nftables/active.nft' -> '/etc/nftables/ruleset.nft'"
         )
     if found:
         responses[re.compile(rf"stat .*{re.escape(found)}")] = (

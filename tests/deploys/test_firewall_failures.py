@@ -19,6 +19,7 @@ from pyinfra.context import ctx_host
 from pyinfra.operations import server
 
 from mdinfra.firewall import Firewall
+from mdinfra.nftables import POLICY_TOOL
 
 
 def test_failed_entry_releases_host(state: State) -> None:
@@ -134,52 +135,5 @@ def test_failed_batch_stops_writes_and_keeps_baseline(
     commands = cast(FakeConnector, host.connector).executed_commands
     assert state.results[host].error_ops == 1
     assert "restore-after-batch" not in commands
-    assert "/usr/sbin/nft -f /etc/nftables/ruleset.nft" not in commands
-    assert any(
-        command.startswith("ln -sfn /etc/nftables/baseline.nft ")
-        for command in commands
-    )
-    assert not any(
-        command.startswith("ln -sfn /etc/nftables/ruleset.nft ") for command in commands
-    )
-
-
-@pytest.mark.parametrize(
-    "failed_command",
-    [
-        "/usr/sbin/nft --check -f /etc/nftables/ruleset.nft",
-        "/usr/sbin/nft -f /etc/nftables/ruleset.nft",
-    ],
-)
-def test_final_failure_does_not_select_complete_policy(
-    state: State,
-    host: Host,
-    failed_command: str,
-) -> None:
-    """Keep the runtime baseline when validation or application fails."""
-    original = FakeConnector.run_shell_command
-
-    def run(self: FakeConnector, command: Any, **kwargs: Any) -> Any:
-        success, output = original(self, command, **kwargs)
-        return (False if str(command) == failed_command else success), output
-
-    def deploy() -> None:
-        with Firewall() as firewall:
-            firewall.allow_port("web", port=443, protocol="tcp")
-
-    with patch.object(FakeConnector, "run_shell_command", run):
-        add_deploy(state, deploy)
-        with pytest.raises(PyinfraError, match="No hosts remaining"):
-            run_ops(state)
-    commands = cast(FakeConnector, host.connector).executed_commands
-    assert state.results[host].error_ops == 1
-    assert any(
-        cmd.startswith(
-            "ln -sfn /etc/nftables/baseline.nft /run/nftables/active.nft.next"
-        )
-        for cmd in commands
-    )
-    assert not any(
-        "ln -sfn /etc/nftables/ruleset.nft /run/nftables/active.nft.next" in cmd
-        for cmd in commands
-    )
+    assert f"{POLICY_TOOL} baseline" in commands
+    assert f"{POLICY_TOOL} publish" not in commands

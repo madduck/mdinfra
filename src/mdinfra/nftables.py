@@ -320,6 +320,10 @@ NFTABLES_DIR = "/etc/nftables"
 #: The directory that holds the runtime policy selector.
 RUNTIME_DIR = "/run/nftables"
 
+#: Persistent copies of the last complete policy that nftables accepted.
+STATE_DIR = "/var/lib/mdinfra-nftables"
+POLICY_TOOL = "/usr/local/libexec/mdinfra-nftables-policy"
+
 #: The directory that holds the generated and built-in rules.
 INCLUDE_DIR = f"{NFTABLES_DIR}/include.d"
 
@@ -328,14 +332,17 @@ SERVICE_NAME = "nftables.service"
 SERVICE_FILE = f"/etc/systemd/system/{SERVICE_NAME}"
 
 
-def bootstrap_files(config: NftablesConfig) -> tuple[ManagedFile, ManagedFile]:
-    """Return the baseline and service unit shared by both deploy modes."""
+def bootstrap_files(
+    config: NftablesConfig,
+) -> tuple[ManagedFile, ManagedFile, ManagedFile]:
+    """Return the baseline, activation helper and unit shared by both modes."""
     return (
         policy_file(
             f"{NFTABLES_DIR}/baseline.nft",
             "nftables/baseline.j2",
             {"config": config.baseline},
         ),
+        ManagedFile(POLICY_TOOL, "nftables/policy.sh.j2", {}, "0755", "root", "root"),
         ManagedFile(
             SERVICE_FILE,
             "nftables/nftables.service.j2",
@@ -353,9 +360,8 @@ def managed_files(
 ) -> tuple[ManagedFile, ...]:
     """Return the files the deployment installs for a host.
 
-    The safe baseline scaffold comes first, followed by the complete-policy
-    include wrapper, built-in rules, and generated rules. The service unit
-    loads the policy selected by ``/run/nftables/active.nft``.
+    The activation helper and safe baseline precede the complete-policy
+    wrapper and includes. The service unit loads the selected policy.
 
     Args:
         config: The host configuration.
@@ -364,8 +370,8 @@ def managed_files(
     Returns:
         The files to install, in install order.
     """
-    baseline, unit = bootstrap_files(config)
-    return (baseline, *complete_policy_files(config, rules), unit)
+    baseline, helper, unit = bootstrap_files(config)
+    return (baseline, helper, *complete_policy_files(config, rules), unit)
 
 
 def complete_policy_files(

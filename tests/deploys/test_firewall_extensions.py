@@ -14,6 +14,7 @@ from pyinfra.connectors.fake import FakeConnector
 from pyinfra.operations import server
 
 from mdinfra.firewall import Firewall
+from mdinfra.nftables import POLICY_TOOL
 
 
 @pytest.fixture
@@ -70,7 +71,7 @@ def test_renders_fragments_once_and_runs_callbacks_after_application(
         "table inet custom {\n    chain input_new { udp dport 9000 accept; }\n}\n"
     )
     commands = cast(FakeConnector, host.connector).executed_commands
-    final = commands.index("/usr/sbin/nft -f /etc/nftables/ruleset.nft")
+    final = commands.index(f"{POLICY_TOOL} publish")
     assert commands.index("configure-extension") < final
     assert commands.index("restore-extension-state") > final
     assert commands.count("restore-extension-state") == 1
@@ -156,9 +157,7 @@ def test_rejects_collision_with_builtin_fragment(state: State) -> None:
         add_deploy(state, deploy)
 
 
-@pytest.mark.parametrize(
-    "failure", ["ignored", "validation", "application", "selection"]
-)
+@pytest.mark.parametrize("failure", ["ignored", "publication"])
 def test_failed_application_does_not_run_callbacks(
     state: State, host: Host, failure: str
 ) -> None:
@@ -167,15 +166,8 @@ def test_failed_application_does_not_run_callbacks(
 
     def run(self: FakeConnector, command: Any, **kwargs: Any) -> Any:
         success, output = original(self, command, **kwargs)
-        failed = {
-            "ignored": "failed-service",
-            "validation": "/usr/sbin/nft --check -f /etc/nftables/ruleset.nft",
-            "application": "/usr/sbin/nft -f /etc/nftables/ruleset.nft",
-        }
-        if failure == "selection":
-            broken = str(command).startswith("ln -sfn /etc/nftables/ruleset.nft")
-        else:
-            broken = str(command) == failed[failure]
+        failed = "failed-service" if failure == "ignored" else f"{POLICY_TOOL} publish"
+        broken = str(command) == failed
         return (False if broken else success), output
 
     def restore() -> None:

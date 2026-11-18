@@ -15,6 +15,7 @@ from pyinfra.operations import server
 
 from mdinfra.deploys import libvirt
 from mdinfra.firewall import Firewall
+from mdinfra.nftables import POLICY_TOOL
 
 
 @pytest.mark.parametrize("bridges", [[], ["virbr0", "virbr1"]])
@@ -66,11 +67,7 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
     # The firewall unit stays independent of the installed integrations.
     assert "libvirt" not in uploaded["/etc/systemd/system/nftables.service"]
     commands = cast(FakeConnector, host.connector).executed_commands
-    final = next(
-        i
-        for i, cmd in enumerate(commands)
-        if "/usr/sbin/nft -f /etc/nftables/ruleset.nft" in cmd
-    )
+    final = next(i for i, cmd in enumerate(commands) if f"{POLICY_TOOL} publish" == cmd)
     restore = next(
         i
         for i, cmd in enumerate(commands)

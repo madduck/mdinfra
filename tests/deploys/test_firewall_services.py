@@ -15,6 +15,7 @@ from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.deploys import libvirt, mosh, syncthing
 from mdinfra.firewall import Firewall
+from mdinfra.nftables import POLICY_TOOL
 
 
 @pytest.mark.parametrize("explicit_none", [False, True])
@@ -94,10 +95,7 @@ def test_combines_service_requirements_once(
         add_deploy(state, deploy)
         run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
-    assert (
-        sum("/usr/sbin/nft -f /etc/nftables/ruleset.nft" in cmd for cmd in commands)
-        == 1
-    )
+    assert commands.count(f"{POLICY_TOOL} publish") == 1
     assert not any("systemctl restart" in cmd for cmd in commands)
     rule = uploaded["/etc/nftables/include.d/21-mosh.nft"]
     assert "table inet firewall" in rule

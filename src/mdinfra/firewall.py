@@ -14,8 +14,7 @@ from pyinfra.operations.util import any_changed
 
 from .nftables import (
     INCLUDE_DIR,
-    NFTABLES_DIR,
-    RUNTIME_DIR,
+    POLICY_TOOL,
     SERVICE_NAME,
     DportRule,
     NftablesConfig,
@@ -26,7 +25,7 @@ from .nftables import (
     policy_file,
     port_range,
 )
-from .operations.nftables import install_support, remove_stale
+from .operations.nftables import install_support, no_failed_operations, remove_stale
 from .operations.templates import write_files, write_template
 from .util import ManagedFile
 
@@ -40,9 +39,10 @@ class Firewall:
     only with the complete policy. Both policy boundaries always execute.
     The complete policy includes the baseline at load time.
     ``/run/nftables/active.nft`` selects the baseline until the complete policy
-    applies successfully. A reboot resets the selector to the complete policy.
-    Complete-policy files share one write operation, with per-file comparisons
-    and diffs. Baseline writes and policy applications remain separate.
+    applies successfully. A reboot loads the last successful complete-policy
+    snapshot, or the baseline if none exists. Complete-policy files share one
+    write operation, with per-file comparisons and diffs. Baseline writes and
+    policy applications remain separate.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -226,15 +226,13 @@ class Firewall:
 
     def _baseline(self) -> None:
         install_support()
-        baseline, unit_file = bootstrap_files(self._config)
+        baseline, helper, unit_file = bootstrap_files(self._config)
         write_template(baseline, sudo=True, trim=True)
+        write_template(helper, sudo=True, trim=True)
         unit = write_template(unit_file, sudo=True, trim=True)
         server.shell(
             name="Validate and select the baseline firewall",
-            commands=[
-                f"/usr/sbin/nft --check -f {NFTABLES_DIR}/baseline.nft",
-                _select_policy("baseline"),
-            ],
+            commands=f"{POLICY_TOOL} baseline",
             _sudo=True,
         )
         systemd.daemon_reload(
@@ -270,31 +268,13 @@ class Firewall:
             _sudo=True,
         )
         remove_stale(set(planned))
-        deployment_host = self._host
-
-        def successful() -> bool:
-            result = deployment_host.state.results[deployment_host]
-            return result.error_ops == 0 and result.ignored_error_ops == 0
 
         applied = server.shell(
             name="Validate, apply, and select the complete firewall",
-            commands=[
-                f"/usr/sbin/nft --check -f {NFTABLES_DIR}/ruleset.nft",
-                f"/usr/sbin/nft -f {NFTABLES_DIR}/ruleset.nft",
-                _select_policy("ruleset"),
-            ],
-            _if=successful,
+            commands=f"{POLICY_TOOL} publish",
+            _if=no_failed_operations(self._host),
             _sudo=True,
         )
         with self._host.arguments(_if=[any_changed(applied)]):  # type: ignore[call-arg]
             for callback in self._after_apply.values():
                 callback()
-
-
-def _select_policy(policy: Literal["baseline", "ruleset"]) -> str:
-    """Return a command that atomically selects the runtime policy symlink."""
-    target = f"{RUNTIME_DIR}/active.nft"
-    return (
-        f"ln -sfn {NFTABLES_DIR}/{policy}.nft {target}.next "
-        f"&& mv -f {target}.next {target}"
-    )

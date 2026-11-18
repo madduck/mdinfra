@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-import shlex
-import subprocess  # nosec B404
-from pathlib import Path
-
-import pytest
-
-from mdinfra.nftables import NftablesConfig
+from mdinfra.nftables import POLICY_TOOL, STATE_DIR, NftablesConfig
 from tests import template_env
 
 
@@ -21,7 +15,7 @@ def _ruleset(**data: object) -> str:
     return (
         template_env.get_template("nftables/ruleset.j2")
         .render(config=config)
-        .replace('include "/etc/nftables/baseline.nft"', baseline)
+        .replace('include "./baseline.nft"', baseline)
     )
 
 
@@ -104,8 +98,8 @@ def test_ruleset_includes_the_rule_directories() -> None:
     """The scaffold includes both the local and generated rule directories."""
     rendered = _ruleset()
 
-    assert 'include "/etc/nftables/local.d/*.nft"' in rendered
-    assert 'include "/etc/nftables/include.d/*.nft"' in rendered
+    assert 'include "./local.d/*.nft"' in rendered
+    assert 'include "./include.d/*.nft"' in rendered
 
 
 def test_ruleset_output_fallback_accepts_by_default() -> None:
@@ -197,44 +191,14 @@ def test_service_loads_before_network() -> None:
     assert rendered.count("ExecStart=") == 1
     assert "RuntimeDirectory=nftables" in rendered
     assert "RuntimeDirectoryPreserve=yes" in rendered
-    assert "ExecStart=/usr/sbin/nft -f /run/nftables/active.nft" in rendered
-    assert "ExecReload=/usr/sbin/nft -f /run/nftables/active.nft" in rendered
+    assert f"RequiresMountsFor={STATE_DIR}" in rendered
+    assert f"ExecStart={POLICY_TOOL} load" in rendered
+    assert f"ExecReload={POLICY_TOOL} load" in rendered
     assert "ExecStop=" not in rendered
     ruleset = _ruleset()
     assert ruleset.index("delete table inet filter") < ruleset.index(
         "table inet filter {"
     )
-
-
-@pytest.mark.parametrize("selected", [None, "baseline", "ruleset"])
-def test_service_initialises_only_a_missing_selector(
-    tmp_path: Path, selected: str | None
-) -> None:
-    """Use the complete policy at boot and keep the selection on restart."""
-    configuration = tmp_path / "etc"
-    runtime = tmp_path / "run"
-    configuration.mkdir()
-    runtime.mkdir()
-    for policy in ("baseline", "ruleset"):
-        (configuration / f"{policy}.nft").write_text(policy, encoding="utf-8")
-    active = runtime / "active.nft"
-    if selected:
-        active.symlink_to(configuration / f"{selected}.nft")
-    rendered = template_env.get_template("nftables/nftables.service.j2").render(
-        config=NftablesConfig()
-    )
-    command = next(
-        line.removeprefix("ExecStartPre=")
-        for line in rendered.splitlines()
-        if line.startswith("ExecStartPre=")
-    )
-    command = command.replace("/etc/nftables", str(configuration)).replace(
-        "/run/nftables", str(runtime)
-    )
-    subprocess.run(shlex.split(command), check=True)  # nosec B603
-    expected = selected or "ruleset"
-    assert active.readlink() == configuration / f"{expected}.nft"
-    assert active.read_text(encoding="utf-8") == expected
 
 
 def test_rule_template_records_the_name() -> None:

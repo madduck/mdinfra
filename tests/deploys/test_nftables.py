@@ -58,7 +58,7 @@ def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
     assert _ran(state, "chmod 660 /etc/nftables/baseline.nft")
     assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")
     assert _ran(state, "mkdir -p /run/nftables")
-    assert _ran(state, "ln -s /etc/nftables/ruleset.nft /run/nftables/active.nft")
+    assert _ran(state, "/usr/local/libexec/mdinfra-nftables-policy queue")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/00-accounting.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/20-ssh.nft")
     assert _ran(state, "chmod 660 /etc/nftables/include.d/50-openport_tcp_22.nft")
@@ -156,6 +156,7 @@ def test_ensure_does_not_reload_when_content_matches() -> None:
 
     assert not _ran(state, "systemctl daemon-reload")
     assert not _ran(state, "systemctl restart nftables.service")
+    assert _ran(state, "/usr/local/libexec/mdinfra-nftables-policy restart-pending")
 
 
 @pytest.mark.parametrize("autoreload", [True, False])
@@ -212,3 +213,4 @@ def test_ensure_does_not_restart_when_autoreload_is_disabled() -> None:
     assert _ran(state, "chmod 660 /etc/nftables/ruleset.nft")
     assert _ran(state, "systemctl daemon-reload")
     assert not _ran(state, "systemctl restart nftables.service")
+    assert not _ran(state, "restart-pending")

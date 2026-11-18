@@ -7,6 +7,7 @@ import pytest
 from mdinfra.nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
+    POLICY_TOOL,
     SERVICE_FILE,
     DportRule,
     NftablesConfig,
@@ -431,6 +432,7 @@ def test_managed_files_default_set() -> None:
 
     assert paths == [
         f"{NFTABLES_DIR}/baseline.nft",
+        POLICY_TOOL,
         f"{NFTABLES_DIR}/ruleset.nft",
         f"{INCLUDE_DIR}/00-accounting.nft",
         f"{INCLUDE_DIR}/20-ssh.nft",

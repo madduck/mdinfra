@@ -10,9 +10,9 @@ def test_default_complete_policy_only_includes_baseline_and_rule_directories() -
         config=NftablesConfig()
     )
     assert rendered.splitlines() == [
-        'include "/etc/nftables/baseline.nft"',
-        'include "/etc/nftables/local.d/*.nft"',
-        'include "/etc/nftables/include.d/*.nft"',
+        'include "./baseline.nft"',
+        'include "./local.d/*.nft"',
+        'include "./include.d/*.nft"',
     ]
 
 
@@ -38,8 +38,9 @@ def test_file_plan_installs_one_safe_baseline_and_a_wrapper() -> None:
         unwalled_ifaces=("lo", "eth0"), accept_all_icmp=True, accept_output=False
     )
     planned = {item.path: item for item in managed_files(config, ())}
-    baseline_plan, unit = bootstrap_files(config)
+    baseline_plan, helper, unit = bootstrap_files(config)
     assert planned[baseline_plan.path] == baseline_plan
+    assert planned[helper.path] == helper
     assert planned[unit.path] == unit
     assert unit.context["config"] == config
     baseline_file = planned["/etc/nftables/baseline.nft"]

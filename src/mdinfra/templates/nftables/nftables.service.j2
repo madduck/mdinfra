@@ -2,9 +2,9 @@
     The modernised nftables systemd unit.
 
     This unit loads the ruleset before the network comes up. It replaces the
-    managed tables in one nftables transaction. The runtime active.nft symlink
-    selects the baseline or complete policy. Boot selects the complete policy.
-    Restarts preserve the selection. Stopping the unit leaves protection active.
+    managed tables in one nftables transaction. On boot it loads the last
+    published snapshot or the baseline if there is none. Restarts preserve the
+    runtime selection. Stopping the unit leaves protection active.
 
     Context:
         config: The :class:`mdinfra.nftables.NftablesConfig` for the host.
@@ -16,6 +16,7 @@ Wants=network-pre.target
 Before=network-pre.target shutdown.target
 Conflicts=shutdown.target
 DefaultDependencies=no
+RequiresMountsFor=/var/lib/mdinfra-nftables
 
 [Service]
 Type=oneshot
@@ -24,9 +25,8 @@ ProtectHome=true
 ProtectSystem=full
 RuntimeDirectory=nftables
 RuntimeDirectoryPreserve=yes
-ExecStartPre=/bin/sh -ec 'test -L /run/nftables/active.nft || ln -s /etc/nftables/ruleset.nft /run/nftables/active.nft'
-ExecStart=/usr/sbin/nft -f /run/nftables/active.nft
-ExecReload=/usr/sbin/nft -f /run/nftables/active.nft
+ExecStart=/usr/local/libexec/mdinfra-nftables-policy load
+ExecReload=/usr/local/libexec/mdinfra-nftables-policy load
 
 [Install]
 WantedBy=sysinit.target

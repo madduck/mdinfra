@@ -13,19 +13,19 @@ from __future__ import annotations
 from typing import Any
 
 from pyinfra.api.deploy import deploy
-from pyinfra.operations import files
-from pyinfra.operations import systemd as systemd_ops
+from pyinfra.context import ctx_host
+from pyinfra.operations import server, systemd
+from pyinfra.operations.util import any_changed
 
 from ..nftables import (
-    NFTABLES_DIR,
-    RUNTIME_DIR,
+    POLICY_TOOL,
     SERVICE_FILE,
     SERVICE_NAME,
     NftablesConfig,
     build_openport_rules,
     managed_files,
 )
-from ..operations.nftables import install_support, remove_stale
+from ..operations.nftables import install_support, no_failed_operations, remove_stale
 from ..operations.templates import write_template
 
 
@@ -34,14 +34,13 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
     """Configure the host firewall with nftables.
 
     The deployment installs the ``nftables`` package, writes the ruleset
-    baseline scaffold, include wrapper, and generated rules. It selects the
-    complete policy through ``/run/nftables/active.nft`` and starts a systemd
-    unit that loads the selected policy before the network comes up. It preserves
-    unmanaged files in ``include.d`` unless ``nftables.enforce_include_dir`` is set.
+    baseline scaffold, include wrapper, and generated rules. It queues a
+    validated snapshot for the systemd unit to apply. A reboot loads the last
+    successful snapshot, or the baseline if none exists. It preserves unmanaged
+    files in ``include.d`` unless ``nftables.enforce_include_dir`` is set.
 
-    The ``files.template`` operation renders each managed file and reports
-    changes. The unit restarts only when a managed file changes and
-    ``nftables.autoreload`` is set.
+    With ``nftables.autoreload`` enabled, restart the unit when managed files
+    change or a new snapshot still needs to be applied.
 
     Args:
         nftables: Firewall settings, including the ports to open. Omitted or
@@ -76,19 +75,26 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
         removals = remove_stale(managed_paths)
         changed = changed or any(result.will_change for result in removals)
 
-    selected = files.link(
-        name="Select the complete firewall policy",
-        path=f"{RUNTIME_DIR}/active.nft",
-        target=f"{NFTABLES_DIR}/ruleset.nft",
+    queued = server.shell(
+        name="Queue the complete firewall policy if it differs",
+        commands=f"{POLICY_TOOL} queue",
+        _if=no_failed_operations(ctx_host.get()),  # type: ignore[no-untyped-call]
         _sudo=True,
     )
-    changed = changed or selected.will_change
-    systemd_ops.service(
+    systemd.service(
         name="Manage the nftables service",
         service=SERVICE_NAME,
         running=True,
         enabled=config.boot_enabled,
         restarted=changed and config.autoreload,
         daemon_reload=unit_changed,
+        _if=any_changed(queued),
         _sudo=True,
     )
+    if config.autoreload and not changed:
+        server.shell(
+            name="Retry any pending firewall policy",
+            commands=f"{POLICY_TOOL} restart-pending",
+            _if=any_changed(queued),
+            _sudo=True,
+        )

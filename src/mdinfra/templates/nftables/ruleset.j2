@@ -1,6 +1,6 @@
 {# Extend the baseline at load time, without expanding its scaffold again. #}
 {% import "nftables/_macros.j2" as nft %}
-include "/etc/nftables/baseline.nft"
+include "./baseline.nft"
 {% if config.unwalled_ifaces != ("lo",) %}
 flush set inet {{ config.table_name }} local_ifaces
 {% if config.unwalled_ifaces %}
@@ -18,5 +18,5 @@ table inet {{ config.table_name }} {
     }
 }
 {% endif %}
-include "/etc/nftables/local.d/*.nft"
-include "/etc/nftables/include.d/*.nft"
+include "./local.d/*.nft"
+include "./include.d/*.nft"
