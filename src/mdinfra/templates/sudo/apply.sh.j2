@@ -1,0 +1,70 @@
+set -eu
+umask 077
+
+etc=/etc
+managed=$etc/sudoers.d
+local_dir=$etc/sudoers.local.d
+# Never follow a link when purging the directory that this deploy owns.
+if [ -L "$managed" ]; then
+  printf '%s\n' "Refusing to purge a symbolic link: $managed" >&2
+  exit 1
+fi
+stage=$(mktemp -d "$etc/.mdinfra-sudo.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+mkdir "$stage/fragments"
+
+{% for name, content in fragments.items() %}
+printf '%s' {{ content | shquote }} > "$stage/fragments/{{ name }}"
+/usr/sbin/visudo --check --file="$stage/fragments/{{ name }}"
+{% endfor %}
+
+# Use the real local policy, including any aliases or overrides it contains.
+# visudo can skip a writable include directory without failing the check.
+# If the directory is absent, use an empty stand-in until publication.
+check_local=$local_dir
+if [ -d "$local_dir" ]; then
+  permissions=$(stat -Lc '%a' -- "$local_dir")
+  if [ "$((0$permissions & 022))" -ne 0 ]; then
+    printf '%s\n' "Remove group and other write permissions from $local_dir" >&2
+    exit 1
+  fi
+else
+  check_local=$stage/local
+  mkdir "$check_local"
+fi
+printf '@includedir "%s"\n@includedir "%s"\n' \
+  "$stage/fragments" "$check_local" > "$stage/check"
+/usr/sbin/visudo --check --strict --file="$stage/check"
+
+install -d -o root -g root -m 0750 -- "$managed"
+if [ "$check_local" != "$local_dir" ]; then
+  install -d -o root -g root -m 0750 -- "$local_dir"
+fi
+
+publish() {
+  source=$1 target=$2 mode=$3
+  if [ ! -L "$target" ] && [ -f "$target" ] && cmp -s -- "$source" "$target" &&
+    [ "$(stat -c '%u:%g:%a' -- "$target")" = "0:0:$mode" ]; then
+    return
+  fi
+  chown root:root -- "$source"
+  chmod "$mode" -- "$source"
+  mv -fT -- "$source" "$target"
+}
+
+{% for name in fragments %}
+publish "$stage/fragments/{{ name }}" "$managed/{{ name }}" 440
+{% endfor %}
+
+for path in "$managed"/* "$managed"/.[!.]* "$managed"/..?*; do
+  if [ -d "$path" ] && [ ! -L "$path" ]; then
+    continue
+  fi
+  case ${path##*/} in
+    {{ fragments | join('|') }}) ;;
+    *) rm -f -- "$path" ;;
+  esac
+done
+
+printf '@includedir %s\n@includedir %s\n' "$managed" "$local_dir" > "$stage/sudoers"
+publish "$stage/sudoers" "$etc/sudoers" 660

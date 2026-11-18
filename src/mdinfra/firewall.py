@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from gettext import gettext as _
-from types import TracebackType
 from typing import Any, Literal
 
-from pyinfra.api.host import Host
-from pyinfra.context import ctx_host
 from pyinfra.operations import server, systemd
 from pyinfra.operations.util import any_changed
 
+from ._deploy_context import DeployContext
 from .nftables import (
     INCLUDE_DIR,
     POLICY_TOOL,
@@ -30,7 +28,7 @@ from .operations.templates import write_files, write_template
 from .util import ManagedFile
 
 
-class Firewall:
+class Firewall(DeployContext[ManagedFile]):
     """Collect requirements and apply the verified complete policy on exit.
 
     Create one instance inside the deployment for each host. Configuration is
@@ -47,51 +45,13 @@ class Firewall:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
     """
 
+    _name = "firewall"
+
     def __init__(self, nftables: dict[str, Any] | None = None) -> None:
         """Initialise an empty plan from explicit firewall settings."""
+        super().__init__()
         self._config = NftablesConfig.from_host_data(nftables or {})
-        self._host: Host
-        self._entered = False
-        self._closed = False
-        self._fragments: dict[str, ManagedFile] = {}
         self._after_apply: dict[str, Callable[[], None]] = {}
-
-    def __enter__(self) -> Firewall:
-        """Start collecting firewall requirements for the current host."""
-        if self._entered:
-            raise RuntimeError(_("This firewall context was already entered"))
-        current: Host = ctx_host.get()  # type: ignore[no-untyped-call]
-        if getattr(current.data, "_mdinfra_firewall_active", False):
-            raise RuntimeError(_("A firewall context is already active for this host"))
-        self._host = current
-        self._entered = True
-        current.data._mdinfra_firewall_active = True
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        """Schedule complete configuration only after a successful body."""
-        self._closed = True
-        try:
-            if exc_type is None:
-                # Name the argument scope without inheriting deploy-wide arguments.
-                with self._host.deploy(
-                    name="firewall",
-                    kwargs={  # type: ignore[arg-type]
-                        "_ignore_errors": False,
-                        "_continue_on_error": False,
-                        "_if": [],
-                    },
-                    data={},
-                    in_deploy=False,
-                ):
-                    self._finalise()
-        finally:
-            self._host.data._mdinfra_firewall_active = False
 
     def allow_port(
         self,
@@ -182,13 +142,7 @@ class Firewall:
             {**(context or {}), **self.template_context},
         )
         # The priority prefix is ordering metadata, not part of the identity.
-        identifier = filename[3:]
-        previous = self._fragments.get(identifier)
-        if previous is not None and previous != managed:
-            raise ValueError(
-                _("The firewall request has conflicting uses") + f": {name!r}"
-            )
-        self._fragments[identifier] = managed
+        self._register(filename[3:], managed)
 
     def after_apply(self, name: str, callback: Callable[[], None]) -> None:
         """Register operations to run after successful complete-policy application.
@@ -213,12 +167,6 @@ class Firewall:
                 _("The firewall callback has conflicting uses") + f": {name!r}"
             )
         self._after_apply[name] = callback
-
-    def _require_open(self) -> None:
-        if not self._entered or self._closed:
-            raise RuntimeError(_("The firewall context is closed"))
-        if ctx_host.get() is not self._host:  # type: ignore[no-untyped-call]
-            raise RuntimeError(_("The firewall context belongs to another host"))
 
     def _finalise(self) -> None:
         config = self._config

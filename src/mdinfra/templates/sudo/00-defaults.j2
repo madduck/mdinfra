@@ -1,0 +1,14 @@
+Host_Alias LOCALHOST = {{ hostnames | map('sudoers_quote') | join(', ') }}
+
+Defaults {{ '' if config.env_reset else '!' }}env_reset
+Defaults {{ '' if config.mail_badpass else '!' }}mail_badpass
+Defaults secure_path={{ config.secure_path | sudoers_quote }}
+Defaults {{ '' if config.lecture else '!' }}lecture
+Defaults {{ '' if config.ignore_dot else '!' }}ignore_dot
+Defaults listpw={{ config.listpw | sudoers_quote }}
+Defaults {{ '' if config.insults else '!' }}insults
+Defaults {{ '' if config.requiretty else '!' }}requiretty
+Defaults {{ '' if config.tty_tickets else '!' }}tty_tickets
+Defaults passwd_tries={{ '{:d}'.format(config.passwd_tries) }}
+Defaults passprompt={{ config.passprompt | sudoers_quote }}
+Defaults {{ '' if config.use_pty else '!' }}use_pty

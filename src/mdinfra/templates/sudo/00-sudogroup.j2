@@ -1,0 +1,5 @@
+# Members of the sudo group can use sudo with a password.
+%sudo LOCALHOST = (ALL:ALL) PASSWD: ALL
+
+# Members of the configured group can use sudo without a password.
+%{{ group }} LOCALHOST = (ALL:ALL) NOPASSWD: ALL

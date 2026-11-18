@@ -1,0 +1,5 @@
+# No need to log root usage of sudo
+Defaults:root !syslog
+
+# root may inadvertedly run sudo, so let them:
+root LOCALHOST = (ALL:ALL) NOPASSWD: ALL
