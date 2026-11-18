@@ -14,7 +14,7 @@ from pyinfra.facts.files import FileContents
 from .server import Hostname
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 __all__ = [
     "DEFAULT_CERT_PATH",
@@ -134,7 +134,8 @@ class FileCertificate(FactBase[list[str] | None]):
             A shell command that prints the file, or a missing-file flag.
         """
         resolved = path if path is not None else default_cert_path()
-        return self._contents.command(resolved)  # type: ignore[no-any-return,no-untyped-call]
+        command: Callable[[str], str] = self._contents.command
+        return command(resolved)
 
     def process(self, output: list[str]) -> list[str] | None:
         """Return the file contents, or ``None`` if the file does not exist.
@@ -145,7 +146,9 @@ class FileCertificate(FactBase[list[str] | None]):
         Returns:
             The lines of the file, or ``None``.
         """
-        return self._contents.process(output)  # type: ignore[no-any-return,no-untyped-call]
+        # Pyinfra 3.10 does not annotate this delegate's return value.
+        process: Callable[[list[str]], list[str] | None] = self._contents.process
+        return process(output)
 
 
 class Fingerprint(ShortFactBase[str | None]):
