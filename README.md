@@ -142,15 +142,15 @@ message.
 
 ### Root configuration
 
-The `mdinfra.deploys.rootconfig` module provides the `rootconfig` deployment. It
+The `mdinfra.deploys.rootconfig` module provides the `ensure` deployment. It
 syncs a local directory to `/root` and installs command aliases:
 
 ```python
 from pathlib import Path
 
-from mdinfra.deploys.rootconfig import rootconfig
+from mdinfra.deploys import rootconfig
 
-rootconfig(
+rootconfig.ensure(
     homedir=Path("root"),
     aliases={"ll": "ls -la", "journal": "journalctl -e"},
 )
