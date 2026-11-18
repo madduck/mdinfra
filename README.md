@@ -301,8 +301,9 @@ systemd unit leaves the current firewall active.
 ### nftables firewall
 
 The `mdinfra.deploys.nftables` module manages the host firewall with nftables.
-Its `ensure` deployment installs the `nftables` package, writes the ruleset, and
-installs and starts a systemd unit that loads the ruleset before the network
+Its `ensure` deployment installs the `nftables` package if it is missing. It
+leaves package upgrades to the host's package policy. It also writes the ruleset
+and installs and starts a systemd unit that loads the ruleset before the network
 comes up. The standalone deployment uses the same baseline and include wrapper,
 and selects `/etc/nftables/ruleset.nft` through `/run/nftables/active.nft`.
 

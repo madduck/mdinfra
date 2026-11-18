@@ -28,6 +28,8 @@ INCLUDE_DIR = "/etc/nftables/include.d"
 def _state(
     found: str = "",
     contents: dict[str, str] | None = None,
+    *,
+    installed: bool = False,
 ) -> State:
     """Return a connected state for a fake host.
 
@@ -35,6 +37,7 @@ def _state(
         found: The output of the ``find`` command.
         contents: File contents to report for the given paths, so that the
             deployment sees them as already up to date.
+        installed: Whether nftables is already installed.
 
     Returns:
         A connected state whose single fake host answers the commands the
@@ -42,7 +45,7 @@ def _state(
     """
     responses: dict[Any, Any] = {
         "dpkg --version": "dpkg",
-        "dpkg -l": "",
+        "dpkg -l": "ii  nftables  1.1.0  amd64  nftables" if installed else "",
         "systemctl show --all --property Id --property SubState": (
             "Id=nftables.service\nSubState=running"
         ),
@@ -142,6 +145,15 @@ def test_ensure_writes_the_ruleset_and_enables_the_service() -> None:
     assert _ran(state, "chmod 660 /etc/nftables/include.d/50-openport_tcp_22.nft")
     assert _ran(state, "systemctl daemon-reload")
     assert _ran(state, "systemctl enable nftables.service")
+
+
+def test_ensure_does_not_upgrade_an_installed_package() -> None:
+    """Leave package upgrades to the host's package policy."""
+    state = _state(installed=True)
+    add_deploy(state, nftables.ensure)
+    run_ops(state)
+
+    assert not _ran(state, "install nftables")
 
 
 def test_ensure_installs_proto41_when_configured() -> None:

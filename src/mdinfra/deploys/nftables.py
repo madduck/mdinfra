@@ -70,7 +70,7 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
     rules = tuple(build_openport_rules(config))
     planned = managed_files(config, rules)
 
-    apt.packages(name="Install nftables", packages="nftables", latest=True, _sudo=True)
+    apt.packages(name="Install nftables", packages="nftables", _sudo=True)
 
     for path, group, mode in _DIRECTORIES:
         files.directory(
