@@ -32,10 +32,9 @@ Resources for use with [pyinfra](https://pyinfra.com)
 ## Deploy Requests
 
 If the request says “deploy `<module>.<function>(name="<name>")`”, put the
-function in `src/mdinfra/deploy/<module>.py`. Use `@deploy(name="<name>")` to
+function in `src/mdinfra/deploys/<module>.py`. Use `@deploy(name="<name>")` to
 name the Pyinfra deploy. For example, `sudo.ensure(name="sudo")` means
-`@deploy(name="sudo")` on `ensure` in `src/mdinfra/deploy/sudo.py`. Keep
-existing modules in `src/mdinfra/deploys/` unless the request asks to move them.
+`@deploy(name="sudo")` on `ensure` in `src/mdinfra/deploys/sudo.py`.
 
 ## Setup & Build
 

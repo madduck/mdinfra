@@ -125,11 +125,11 @@ and keeps the files it already wrote.
 
 ## Deployments
 
-The `mdinfra.deploy` and `mdinfra.deploys` modules group operations into
-deployments. A deployment prepares a host for a specific purpose. Deployments
-take configuration as function arguments. They do not read `host.data`. For a
-dictionary argument, omitted values, `None`, or an empty dictionary use the
-built-in defaults. Call a deployment from a deploy file:
+The `mdinfra.deploys` package groups operations into deployments. A deployment
+prepares a host for a specific purpose. Deployments take configuration as
+function arguments. They do not read `host.data`. For a dictionary argument,
+omitted values, `None`, or an empty dictionary use the built-in defaults. Call a
+deployment from a deploy file:
 
 ```python
 from mdinfra.deploys import sshuser
@@ -208,7 +208,7 @@ An omitted or empty alias mapping installs no scripts.
 
 ### Sudo
 
-`mdinfra.deploy.sudo.ensure()` installs `sudo` on hosts that use APT. It writes
+`mdinfra.deploys.sudo.ensure()` installs `sudo` on hosts that use APT. It writes
 `/etc/sudoers` as `root:root` with mode `0660`. The file loads `/etc/sudoers.d`
 first and `/etc/sudoers.local.d` second.
 
@@ -219,7 +219,7 @@ creates both directories if needed and does not change the local rules. The
 local directory must not grant write permission to its group or other users.
 
 ```python
-from mdinfra.deploy import sudo
+from mdinfra.deploys import sudo
 from mdinfra.sudoers import SudoConfig
 
 sudo.ensure(
@@ -248,7 +248,7 @@ to control the load order.
 
 ```python
 from mdinfra.contexts.sudoers import Sudoers
-from mdinfra.deploy import sudo
+from mdinfra.deploys import sudo
 
 with Sudoers() as rules:
     sudo.ensure(sudoers=rules)

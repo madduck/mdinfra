@@ -17,7 +17,7 @@ from pyinfra.connectors.fake import FakeConnector
 from pyinfra.connectors.util import CommandOutput, OutputLine
 
 from mdinfra.contexts.sudoers import Sudoers
-from mdinfra.deploy import sudo
+from mdinfra.deploys import sudo
 
 RESPONSES = {"fake_responses": {"uname -n": "target.example.org", "uname -s": "Linux"}}
 
