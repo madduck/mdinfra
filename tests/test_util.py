@@ -78,6 +78,20 @@ def test_get_template_path_prefers_local_template(
     assert get_template_path("empty.j2") == str(local)
 
 
+def test_get_template_path_reuses_loader_without_reading_source(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Resolve a filename without reading the source before Pyinfra does."""
+    monkeypatch.chdir(tmp_path)
+    loader = get_template_loader()
+
+    def unexpected_source(*args: object) -> str:
+        raise AssertionError("Path resolution read template source")
+
+    monkeypatch.setattr(loader, "get_source", unexpected_source)
+    assert Path(get_template_path("empty.j2", loader=loader)).is_file()
+
+
 def test_get_template_path_raises_for_missing_template(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

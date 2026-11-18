@@ -23,12 +23,11 @@ from ..nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
     RUNTIME_DIR,
-    ManagedFile,
     NftablesConfig,
     build_openport_rules,
     managed_files,
 )
-from ..operations.nftables import _template_arguments
+from ..operations.templates import write_template
 
 #: The managed nftables directories, with their group and mode.
 _DIRECTORIES: tuple[tuple[str, str, str], ...] = (
@@ -89,7 +88,7 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
 
     for managed in planned:
         managed_paths.add(managed.path)
-        result = _write(managed)
+        result = write_template(managed, sudo=True, trim=True)
         changed = changed or result.will_change
         if managed.path.endswith(_SERVICE):
             unit_changed = unit_changed or result.will_change
@@ -113,16 +112,6 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
         restarted=changed and config.autoreload,
         daemon_reload=unit_changed,
         _sudo=True,
-    )
-
-
-def _write(managed: ManagedFile) -> OperationMeta:
-    """Schedule a template write with the shared loader and file metadata."""
-    return files.template(
-        name=f"Write {managed.path}",
-        _sudo=True,
-        **_template_arguments(managed),
-        **managed.context,
     )
 
 

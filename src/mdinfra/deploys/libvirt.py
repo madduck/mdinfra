@@ -10,9 +10,8 @@ from pyinfra.api.operation import OperationMeta
 from pyinfra.operations import apt, files, systemd
 from pyinfra.operations.util import any_changed
 
-from ..nftables import ManagedFile
-from ..util import get_template_loader, get_template_path
-from .nftables import _write
+from ..operations.templates import write_template
+from ..util import ManagedFile
 
 if TYPE_CHECKING:
     from ..firewall import Firewall
@@ -97,17 +96,9 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "0755"),
         ("libvirt-guests.local.j2", "/etc/default/libvirt-guests.local", "0644"),
     ):
-        files.template(
-            name=f"Write {path}",
-            src=get_template_path(f"libvirt/{template}"),
-            dest=path,
-            user="root",
-            group="root",
-            mode=mode,
-            create_remote_dir=False,
-            jinja_env_kwargs={"loader": get_template_loader()},
-            **context,
-            _sudo=True,
+        write_template(
+            ManagedFile(path, f"libvirt/{template}", context, mode, "root", "root"),
+            sudo=True,
         )
     files.link(
         name="Install libvirt hook for networks",
@@ -158,14 +149,17 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
                 "0644",
             ),
         ):
-            result = _write(
+            result = write_template(
                 ManagedFile(
                     path,
                     f"libvirt/{template}",
                     integration_context,
                     mode=mode,
+                    user="root",
                     group="root",
-                )
+                ),
+                sudo=True,
+                trim=True,
             )
             if path.endswith((".service", ".conf")):
                 units.append(result)

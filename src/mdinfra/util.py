@@ -1,7 +1,23 @@
 import importlib.resources
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import jinja2
+from jinja2.loaders import split_template_path
+
+
+@dataclass(frozen=True)
+class ManagedFile:
+    """Describe a remote file rendered from a named Jinja template."""
+
+    path: str
+    template: str
+    context: Mapping[str, Any]
+    mode: str
+    user: str | None
+    group: str | None
 
 
 def get_template_loader() -> jinja2.FileSystemLoader:
@@ -23,7 +39,9 @@ def get_template_loader() -> jinja2.FileSystemLoader:
         )
 
 
-def get_template_path(name: str) -> str:
+def get_template_path(
+    name: str, *, loader: jinja2.FileSystemLoader | None = None
+) -> str:
     """Return a template path using the shared loader’s search order.
 
     pyinfra opens ``src`` without consulting the Jinja loader. Resolve the
@@ -31,6 +49,7 @@ def get_template_path(name: str) -> str:
 
     Args:
         name: The template name, relative to the ``templates`` directory.
+        loader: The loader to reuse, or None to create one.
 
     Returns:
         The resolved filesystem path of the template.
@@ -38,8 +57,10 @@ def get_template_path(name: str) -> str:
     Raises:
         jinja2.TemplateNotFound: If the template is missing from both locations.
     """
-    loader = get_template_loader()
-    _, filename, _ = loader.get_source(
-        jinja2.Environment(loader=loader, autoescape=True), name
-    )
-    return filename
+    loader = loader if loader is not None else get_template_loader()
+    parts = split_template_path(name)
+    for directory in loader.searchpath:
+        candidate = Path(directory).joinpath(*parts)
+        if candidate.is_file():
+            return str(candidate)
+    raise jinja2.TemplateNotFound(name)

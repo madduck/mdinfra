@@ -310,14 +310,12 @@ Move full-scaffold template overrides from `templates/nftables/ruleset.j2` to
 `templates/nftables/baseline.j2`. Keep wrapper overrides in `ruleset.j2` and use
 nftables includes to load the baseline and rule directories.
 
-The deployment renders files with pyinfra’s `files.template` operation. The
-Jinja loader searches `./templates` before the package templates. The deployment
-uses `mdinfra.util.get_template_path` to resolve the path passed to
-`files.template`, because pyinfra opens file paths without the loader. Jinja
-uses the same loader for imports and includes. The operation trims whitespace
-around Jinja blocks and preserves trailing newlines. The operation reports file
-changes to control service restarts. A change to the service unit also triggers
-a systemd daemon reload.
+The deployment writes templates with Pyinfra's `files.template` operation, as do
+libvirt and MOTD. The shared adapter resolves the source path and uses the same
+Jinja loader for imports and includes. It searches `./templates` before the
+package templates. nftables trims whitespace around Jinja blocks and preserves
+trailing newlines. The operation reports file changes to control service
+restarts. A change to the service unit also triggers a systemd daemon reload.
 
 ```python
 from mdinfra.deploys import nftables

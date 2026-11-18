@@ -16,6 +16,8 @@ from dataclasses import dataclass, field, replace
 from gettext import gettext as _
 from typing import Any, Literal, Mapping
 
+from .util import ManagedFile
+
 AddressFamily = Literal["ip", "ip6", "inet"]
 Protocol = Literal["tcp", "udp", "icmp"]
 
@@ -307,25 +309,9 @@ class NftablesConfig:
         return bool(self.accept_incoming_proto41)
 
 
-@dataclass(frozen=True)
-class ManagedFile:
-    """A file the deployment renders and installs.
-
-    Attributes:
-        path: The absolute path of the file on the host.
-        template: The template name, relative to the ``templates`` directory.
-        context: The variables to pass to the template.
-        mode: The file mode.
-        user: The file owner.
-        group: The file group.
-    """
-
-    path: str
-    template: str
-    context: Mapping[str, Any]
-    mode: str = "0660"
-    user: str = "root"
-    group: str = "adm"
+def policy_file(path: str, template: str, context: Mapping[str, Any]) -> ManagedFile:
+    """Describe a firewall policy file with standard nftables permissions."""
+    return ManagedFile(path, template, context, mode="0660", user="root", group="adm")
 
 
 #: The directory that holds the managed nftables configuration.
@@ -360,13 +346,13 @@ def managed_files(
     """
     context: Mapping[str, Any] = {"config": config}
     files: list[ManagedFile] = [
-        ManagedFile(
+        policy_file(
             f"{NFTABLES_DIR}/baseline.nft",
             "nftables/baseline.j2",
             {"config": config.baseline},
         ),
-        ManagedFile(f"{NFTABLES_DIR}/ruleset.nft", "nftables/ruleset.j2", context),
-        ManagedFile(
+        policy_file(f"{NFTABLES_DIR}/ruleset.nft", "nftables/ruleset.j2", context),
+        policy_file(
             f"{INCLUDE_DIR}/00-accounting.nft",
             "nftables/accounting.j2",
             context,
@@ -375,11 +361,11 @@ def managed_files(
 
     if config.install_proto41:
         files.append(
-            ManagedFile(f"{INCLUDE_DIR}/10-proto41.nft", "nftables/proto41.j2", context)
+            policy_file(f"{INCLUDE_DIR}/10-proto41.nft", "nftables/proto41.j2", context)
         )
     if config.accept_incoming_ssh:
         files.append(
-            ManagedFile(f"{INCLUDE_DIR}/20-ssh.nft", "nftables/ssh.j2", context)
+            policy_file(f"{INCLUDE_DIR}/20-ssh.nft", "nftables/ssh.j2", context)
         )
 
     paths = {managed.path for managed in files}
@@ -389,7 +375,7 @@ def managed_files(
             raise ValueError(_("Duplicate nftables file") + f": {path}")
         paths.add(path)
         files.append(
-            ManagedFile(
+            policy_file(
                 path,
                 "nftables/rule.j2",
                 {"rule": rule},
@@ -402,6 +388,7 @@ def managed_files(
             "nftables/nftables.service.j2",
             context,
             mode="0644",
+            user="root",
             group="root",
         )
     )

@@ -12,21 +12,22 @@ from pyinfra.context import ctx_host
 from pyinfra.operations import apt, files, server, systemd
 from pyinfra.operations.util import any_changed
 
-from .deploys.nftables import _remove_stale, _write
+from .deploys.nftables import _remove_stale
 from .nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
     RUNTIME_DIR,
     SERVICE_FILE,
     DportRule,
-    ManagedFile,
     NftablesConfig,
     build_openport_rules,
     fragment_filename,
     managed_files,
+    policy_file,
     port_range,
 )
-from .operations.nftables import write_files
+from .operations.templates import write_files, write_template
+from .util import ManagedFile
 
 
 class Firewall:
@@ -179,7 +180,7 @@ class Firewall:
         if not 0 <= priority <= 99:
             raise ValueError(_("The fragment priority must be between 0 and 99"))
         filename = fragment_filename(name, priority)
-        managed = ManagedFile(
+        managed = policy_file(
             f"{INCLUDE_DIR}/{filename}",
             template,
             {**(context or {}), **self.template_context},
@@ -242,21 +243,26 @@ class Firewall:
             mode="0755",
             _sudo=True,
         )
-        _write(
-            ManagedFile(
+        write_template(
+            policy_file(
                 f"{NFTABLES_DIR}/baseline.nft",
                 "nftables/baseline.j2",
                 {"config": config},
-            )
+            ),
+            sudo=True,
+            trim=True,
         )
-        unit = _write(
+        unit = write_template(
             ManagedFile(
                 SERVICE_FILE,
                 "nftables/nftables.service.j2",
                 {"config": config},
                 mode="0644",
+                user="root",
                 group="root",
-            )
+            ),
+            sudo=True,
+            trim=True,
         )
         server.shell(
             name="Validate and select the baseline firewall",
@@ -299,6 +305,7 @@ class Firewall:
         write_files(
             name=_("Write the complete firewall configuration"),
             managed_files=complete,
+            trim=True,
             _sudo=True,
         )
         _remove_stale({managed.path for managed in complete})
