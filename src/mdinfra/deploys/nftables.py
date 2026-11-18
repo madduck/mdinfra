@@ -13,31 +13,20 @@ from __future__ import annotations
 from typing import Any
 
 from pyinfra.api.deploy import deploy
-from pyinfra.api.operation import OperationMeta
-from pyinfra.context import host
-from pyinfra.facts.files import FindFiles
-from pyinfra.operations import apt, files
+from pyinfra.operations import files
 from pyinfra.operations import systemd as systemd_ops
 
 from ..nftables import (
-    INCLUDE_DIR,
     NFTABLES_DIR,
     RUNTIME_DIR,
+    SERVICE_FILE,
+    SERVICE_NAME,
     NftablesConfig,
     build_openport_rules,
     managed_files,
 )
+from ..operations.nftables import install_support, remove_stale
 from ..operations.templates import write_template
-
-#: The managed nftables directories, with their group and mode.
-_DIRECTORIES: tuple[tuple[str, str, str], ...] = (
-    (NFTABLES_DIR, "adm", "0770"),
-    (f"{NFTABLES_DIR}/local.d", "adm", "0770"),
-    (INCLUDE_DIR, "adm", "0770"),
-    (RUNTIME_DIR, "root", "0755"),
-)
-
-_SERVICE = "nftables.service"
 
 
 @deploy()
@@ -70,17 +59,7 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
     rules = tuple(build_openport_rules(config))
     planned = managed_files(config, rules)
 
-    apt.packages(name="Install nftables", packages="nftables", _sudo=True)
-
-    for path, group, mode in _DIRECTORIES:
-        files.directory(
-            name=f"Ensure {path} exists",
-            path=path,
-            user="root",
-            group=group,
-            mode=mode,
-            _sudo=True,
-        )
+    install_support()
 
     changed = False
     unit_changed = False
@@ -90,11 +69,11 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
         managed_paths.add(managed.path)
         result = write_template(managed, sudo=True, trim=True)
         changed = changed or result.will_change
-        if managed.path.endswith(_SERVICE):
+        if managed.path == SERVICE_FILE:
             unit_changed = unit_changed or result.will_change
 
     if config.enforce_include_dir:
-        removals = _remove_stale(managed_paths)
+        removals = remove_stale(managed_paths)
         changed = changed or any(result.will_change for result in removals)
 
     selected = files.link(
@@ -106,19 +85,10 @@ def ensure(nftables: dict[str, Any] | None = None) -> None:
     changed = changed or selected.will_change
     systemd_ops.service(
         name="Manage the nftables service",
-        service=_SERVICE,
+        service=SERVICE_NAME,
         running=True,
         enabled=config.boot_enabled,
         restarted=changed and config.autoreload,
         daemon_reload=unit_changed,
         _sudo=True,
     )
-
-
-def _remove_stale(managed_paths: set[str]) -> list[OperationMeta]:
-    """Schedule removal of unmanaged ``*.nft`` files and return the operations."""
-    existing = host.get_fact(FindFiles, path=INCLUDE_DIR, fname="*.nft") or []
-    return [
-        files.file(name=f"Remove stale {path}", path=path, present=False, _sudo=True)
-        for path in sorted(set(existing) - managed_paths)
-    ]

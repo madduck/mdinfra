@@ -323,8 +323,28 @@ RUNTIME_DIR = "/run/nftables"
 #: The directory that holds the generated and built-in rules.
 INCLUDE_DIR = f"{NFTABLES_DIR}/include.d"
 
-#: The systemd unit file, placed in ``/etc`` so it shadows any packaged one.
-SERVICE_FILE = "/etc/systemd/system/nftables.service"
+#: The systemd unit, placed in ``/etc`` so it shadows any packaged one.
+SERVICE_NAME = "nftables.service"
+SERVICE_FILE = f"/etc/systemd/system/{SERVICE_NAME}"
+
+
+def bootstrap_files(config: NftablesConfig) -> tuple[ManagedFile, ManagedFile]:
+    """Return the baseline and service unit shared by both deploy modes."""
+    return (
+        policy_file(
+            f"{NFTABLES_DIR}/baseline.nft",
+            "nftables/baseline.j2",
+            {"config": config.baseline},
+        ),
+        ManagedFile(
+            SERVICE_FILE,
+            "nftables/nftables.service.j2",
+            {"config": config},
+            mode="0644",
+            user="root",
+            group="root",
+        ),
+    )
 
 
 def managed_files(
@@ -344,13 +364,16 @@ def managed_files(
     Returns:
         The files to install, in install order.
     """
+    baseline, unit = bootstrap_files(config)
+    return (baseline, *complete_policy_files(config, rules), unit)
+
+
+def complete_policy_files(
+    config: NftablesConfig, rules: tuple[DportRule, ...] | list[DportRule]
+) -> tuple[ManagedFile, ...]:
+    """Return the complete policy wrapper and its generated includes."""
     context: Mapping[str, Any] = {"config": config}
     files: list[ManagedFile] = [
-        policy_file(
-            f"{NFTABLES_DIR}/baseline.nft",
-            "nftables/baseline.j2",
-            {"config": config.baseline},
-        ),
         policy_file(f"{NFTABLES_DIR}/ruleset.nft", "nftables/ruleset.j2", context),
         policy_file(
             f"{INCLUDE_DIR}/00-accounting.nft",
@@ -382,16 +405,6 @@ def managed_files(
             )
         )
 
-    files.append(
-        ManagedFile(
-            SERVICE_FILE,
-            "nftables/nftables.service.j2",
-            context,
-            mode="0644",
-            user="root",
-            group="root",
-        )
-    )
     return tuple(files)
 
 

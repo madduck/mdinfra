@@ -304,8 +304,9 @@ The `mdinfra.deploys.nftables` module manages the host firewall with nftables.
 Its `ensure` deployment installs the `nftables` package if it is missing. It
 leaves package upgrades to the host's package policy. It also writes the ruleset
 and installs and starts a systemd unit that loads the ruleset before the network
-comes up. The standalone deployment uses the same baseline and include wrapper,
-and selects `/etc/nftables/ruleset.nft` through `/run/nftables/active.nft`.
+comes up. The standalone deployment uses the same baseline, service unit, and
+include wrapper as the firewall context, and selects `/etc/nftables/ruleset.nft`
+through `/run/nftables/active.nft`.
 
 Move full-scaffold template overrides from `templates/nftables/ruleset.j2` to
 `templates/nftables/baseline.j2`. Keep wrapper overrides in `ruleset.j2` and use

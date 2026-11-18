@@ -9,23 +9,24 @@ from typing import Any, Literal
 
 from pyinfra.api.host import Host
 from pyinfra.context import ctx_host
-from pyinfra.operations import apt, files, server, systemd
+from pyinfra.operations import server, systemd
 from pyinfra.operations.util import any_changed
 
-from .deploys.nftables import _remove_stale
 from .nftables import (
     INCLUDE_DIR,
     NFTABLES_DIR,
     RUNTIME_DIR,
-    SERVICE_FILE,
+    SERVICE_NAME,
     DportRule,
     NftablesConfig,
+    bootstrap_files,
     build_openport_rules,
+    complete_policy_files,
     fragment_filename,
-    managed_files,
     policy_file,
     port_range,
 )
+from .operations.nftables import install_support, remove_stale
 from .operations.templates import write_files, write_template
 from .util import ManagedFile
 
@@ -224,46 +225,10 @@ class Firewall:
             raise RuntimeError(_("The firewall context belongs to another host"))
 
     def _baseline(self) -> None:
-        config = self._config.baseline
-        apt.packages(name="Install nftables", packages="nftables", _sudo=True)
-        for path in (NFTABLES_DIR, f"{NFTABLES_DIR}/local.d", INCLUDE_DIR):
-            files.directory(
-                name=f"Ensure {path} exists",
-                path=path,
-                user="root",
-                group="adm",
-                mode="0770",
-                _sudo=True,
-            )
-        files.directory(
-            name=f"Ensure {RUNTIME_DIR} exists",
-            path=RUNTIME_DIR,
-            user="root",
-            group="root",
-            mode="0755",
-            _sudo=True,
-        )
-        write_template(
-            policy_file(
-                f"{NFTABLES_DIR}/baseline.nft",
-                "nftables/baseline.j2",
-                {"config": config},
-            ),
-            sudo=True,
-            trim=True,
-        )
-        unit = write_template(
-            ManagedFile(
-                SERVICE_FILE,
-                "nftables/nftables.service.j2",
-                {"config": config},
-                mode="0644",
-                user="root",
-                group="root",
-            ),
-            sudo=True,
-            trim=True,
-        )
+        install_support()
+        baseline, unit_file = bootstrap_files(self._config)
+        write_template(baseline, sudo=True, trim=True)
+        unit = write_template(unit_file, sudo=True, trim=True)
         server.shell(
             name="Validate and select the baseline firewall",
             commands=[
@@ -277,7 +242,7 @@ class Firewall:
         )
         systemd.service(
             name="Apply the baseline firewall",
-            service="nftables.service",
+            service=SERVICE_NAME,
             running=True,
             restarted=True,
             enabled=self._config.boot_enabled,
@@ -288,7 +253,7 @@ class Firewall:
         config = self._config
         planned = {
             managed.path: managed
-            for managed in managed_files(config, build_openport_rules(config))
+            for managed in complete_policy_files(config, build_openport_rules(config))
         }
         for fragment in self._fragments.values():
             if fragment.path in planned:
@@ -297,18 +262,14 @@ class Firewall:
                     + f": {fragment.path!r}"
                 )
             planned[fragment.path] = fragment
-        complete = tuple(
-            managed
-            for path, managed in sorted(planned.items())
-            if path not in (SERVICE_FILE, f"{NFTABLES_DIR}/baseline.nft")
-        )
+        complete = tuple(planned[path] for path in sorted(planned))
         write_files(
             name=_("Write the complete firewall configuration"),
             managed_files=complete,
             trim=True,
             _sudo=True,
         )
-        _remove_stale({managed.path for managed in complete})
+        remove_stale(set(planned))
         deployment_host = self._host
 
         def successful() -> bool:
