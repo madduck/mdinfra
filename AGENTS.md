@@ -28,6 +28,14 @@ Resources for use with [pyinfra](https://pyinfra.com)
 └── .pre-commit-config.yaml  # `pre-commit` configuration
 ```
 
+## Deploy Requests
+
+If the request says “deploy `<module>.<function>(name="<name>")`”, put the
+function in `src/mdinfra/deploy/<module>.py`. Use `@deploy(name="<name>")` to
+name the Pyinfra deploy. For example, `sudo.ensure(name="sudo")` means
+`@deploy(name="sudo")` on `ensure` in `src/mdinfra/deploy/sudo.py`. Keep
+existing modules in `src/mdinfra/deploys/` unless the request asks to move them.
+
 ## Setup & Build
 
 - `uv add <dependency>` to add a dependency (never `uv pip`).
