@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew Let's Encrypt certificates
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=acmecert
+Group=acmecert
+WorkingDirectory=/var/lib/acmecert
+UMask=0077
+ExecStart=/usr/local/libexec/acmecert/dehydrated-wrapper --cron

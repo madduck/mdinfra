@@ -162,6 +162,49 @@ Override `templates/motd.j2` to change the message. Use `{{ host.name }}` in the
 template to include the host name. Pyinfra reports one write operation with a
 separate result for each host.
 
+### Let's Encrypt certificates
+
+Use `mdinfra.deploys.letsencrypt.ensure()` on a Debian host that runs systemd.
+The deploy installs dehydrated and the `nsupdate` DNS tool. The `acmecert`
+system account runs renewals and stores its files under `/var/lib/acmecert`.
+
+```python
+from mdinfra.deploys import letsencrypt
+
+letsencrypt.ensure(
+    server="dns.example.org",
+    zone="validation.example.org",
+    tsig_key=dns_update_secret,
+)
+```
+
+Pass the DNS update server as `server`. To specify a port, add a space and the
+port number after the server name. Pass the update zone as `zone`. The TSIG key
+name must match the zone. TSIG is the method that signs the DNS updates. Get the
+Base64-encoded `tsig_key` from your secret store. Pass `hash_algo` if the key
+uses an algorithm other than `hmac-sha512`. The deploy writes these values to
+`/etc/dehydrated/env` as `root:acmecert` with mode `0640`.
+
+Add the certificate names to `/etc/dehydrated/domains.txt` on the target host.
+For each name, point its `_acme-challenge` CNAME to `<name>.<zone>.`. For
+example, point `_acme-challenge.www.example.org.` to
+`www.example.org.validation.example.org.`. The CNAME points the validation
+request to a record that `acmecert` can update.
+
+The deploy queues a renewal in the background and starts `acmecert.timer`. The
+timer runs daily with a random delay of up to three hours. The first run fails
+if the ACME account is not registered or the domain list is missing. If you
+accept the certificate authority's terms, register the account on the target
+host as `acmecert`:
+
+```sh
+sudo -H -u acmecert /usr/local/libexec/acmecert/dehydrated-wrapper --register --accept-terms
+```
+
+Run `sudo systemctl start --no-block acmecert.service` to queue a renewal after
+registration. Run `sudo journalctl -u acmecert.service` to see the result. The
+hook copies the renewed certificate files to `/var/lib/acmecert/<name>/`.
+
 ### Disable Puppet
 
 The Puppet deploy stops `puppet.service` and masks it so systemd cannot start it

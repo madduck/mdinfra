@@ -1,0 +1,169 @@
+"""Schedule Let's Encrypt certificate renewal with dehydrated."""
+
+from collections.abc import Callable, Generator
+from gettext import gettext as _
+from hashlib import sha256
+from shlex import quote
+
+from pyinfra.api.command import StringCommand
+from pyinfra.api.deploy import deploy
+from pyinfra.api.operation import operation
+from pyinfra.context import host
+from pyinfra.facts.files import File, Sha256File
+from pyinfra.operations import apt, systemd
+from pyinfra.operations import server as server_ops
+
+from ..facts.server import Hostname
+from ..operations.files import ensure_directory, write_files, write_template
+from ..operations.systemd import reload_if_changed
+from ..util import ManagedFile
+
+_ENV = "/etc/dehydrated/env"
+_HOME = "/var/lib/acmecert"
+_LIBEXEC = "/usr/local/libexec/acmecert"
+
+
+@operation()
+def _write_credentials(render: Callable[[], str]) -> Generator[StringCommand]:
+    """Compare credentials by checksum and install them without a text diff."""
+    contents = render()
+    current = host.get_fact(File, path=_ENV)
+    if (
+        current
+        and current["user"] == "root"
+        and current["group"] == "acmecert"
+        and current["mode"] == 640
+        and host.get_fact(Sha256File, path=_ENV)
+        == sha256(contents.encode()).hexdigest()
+    ):
+        return
+
+    # Keep the secret off the command line and protect it before publishing it.
+    yield StringCommand(
+        f"tmp=$(mktemp {_ENV}.XXXXXX) && "
+        "trap 'rm -f -- \"$tmp\"' EXIT && "
+        'cat > "$tmp" && chgrp acmecert "$tmp" && chmod 0640 "$tmp" && '
+        f'mv -fT -- "$tmp" {_ENV}',
+        _stdin=contents,
+    )
+
+
+@deploy(name="letsencrypt")
+def ensure(
+    *, server: str, zone: str, tsig_key: str, hash_algo: str = "hmac-sha512"
+) -> None:
+    """Install dehydrated, start its daily timer, and queue a renewal now.
+
+    The host must have a domain list and a registered ACME account before
+    renewal can succeed. CNAME records must point from each ACME challenge
+    name to the corresponding record in the update zone.
+
+    Args:
+        server: DNS update server, optionally followed by a space and port.
+        zone: DNS update zone, also used as the name of the TSIG key.
+        tsig_key: Base64-encoded secret for signing DNS updates.
+        hash_algo: Hash algorithm for signing DNS updates.
+    """
+    server_ops.group(
+        name=_("Create the certificate renewal group"),
+        group="acmecert",
+        system=True,
+        _sudo=True,
+    )
+    # Pyinfra's shell argument sets the login shell. It does not run commands.
+    server_ops.user(  # nosec B604
+        name=_("Create the certificate renewal account"),
+        user="acmecert",
+        group="acmecert",
+        home=_HOME,
+        ensure_home=False,
+        shell="/usr/sbin/nologin",
+        system=True,
+        _sudo=True,
+    )
+    ensure_directory(_HOME, user="acmecert", group="acmecert", mode="0700")
+    ensure_directory("/var/log/acmecert", user="acmecert", group="acmecert")
+    apt.packages(
+        name=_("Install dehydrated and DNS tools"),
+        packages=["dehydrated", "bind9-dnsutils"],
+        _sudo=True,
+    )
+    ensure_directory(_LIBEXEC)
+
+    def managed_files() -> tuple[ManagedFile, ...]:
+        fqdn: str = host.get_fact(Hostname, fqdn=True, _sudo=False)
+        return (
+            *(
+                ManagedFile(
+                    f"{_LIBEXEC}/{script}",
+                    f"letsencrypt/{script}.j2",
+                    {},
+                    "0755",
+                    "root",
+                    "root",
+                )
+                for script in (
+                    "dehydrated-wrapper",
+                    "dehydrated-hook",
+                    "nsupdate-wrapper",
+                )
+            ),
+            ManagedFile(
+                "/etc/dehydrated/conf.d/mdinfra.sh",
+                "letsencrypt/mdinfra.sh.j2",
+                {"contact_email": quote(f"root@{fqdn}")},
+                "0644",
+                "root",
+                "root",
+            ),
+        )
+
+    write_files(
+        managed_files=managed_files,
+        name=_("Install dehydrated scripts and configuration"),
+        _sudo=True,
+    )
+
+    def render_credentials() -> str:
+        values = {
+            "SERVER": server,
+            "ZONE": zone,
+            "TSIG_KEY": tsig_key,
+            "HASH_ALGO": hash_algo,
+        }
+        return "".join(f"{key}={quote(value)}\n" for key, value in values.items())
+
+    _write_credentials(
+        render=render_credentials,
+        name=_("Install DNS update credentials"),
+        _sudo=True,
+    )
+
+    service, timer = (
+        write_template(
+            ManagedFile(
+                f"/etc/systemd/system/{unit}",
+                f"letsencrypt/{unit}.j2",
+                {},
+                "0644",
+                "root",
+                "root",
+            ),
+            sudo=True,
+        )
+        for unit in ("acmecert.service", "acmecert.timer")
+    )
+    reload_if_changed(service, timer, name=_("Load the certificate renewal units"))
+    systemd.service(
+        name=_("Enable and start the daily certificate renewal timer"),
+        service="acmecert.timer",
+        running=True,
+        enabled=True,
+        _sudo=True,
+    )
+    # Use the same unit as the timer so the two jobs cannot overlap.
+    server_ops.shell(
+        name=_("Queue certificate renewal without waiting for it to finish"),
+        commands="systemctl start --no-block acmecert.service",
+        _sudo=True,
+    )

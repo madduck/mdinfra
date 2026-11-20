@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+LOGDIR="/var/log/acmecert"
+
+if [ "${1:-}" = "--log" ]; then
+  shift
+  log=$(mktemp "$LOGDIR/$(date +%F-%H-%M-%S).XXXXXX.log")
+  exec >"$log" 2>&1
+fi
+
+exec dehydrated --config /etc/dehydrated/config "$@"
