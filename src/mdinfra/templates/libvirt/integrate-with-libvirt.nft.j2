@@ -19,6 +19,6 @@ table inet {{ table_name }} {
   }
 
   chain {{ input_chain_name }} {
-    iifname @libvirt_ifaces goto input_virt;
+    iifname @libvirt_ifaces jump input_virt;
   }
 }
