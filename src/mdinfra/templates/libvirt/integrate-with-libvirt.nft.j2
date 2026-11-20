@@ -15,7 +15,7 @@ table inet {{ table_name }} {
   chain input_virt {
     udp dport { 53, 67, 123 } accept;
     tcp dport 53 accept;
-    goto drop_policy;
+    accept comment "Delegated to libvirt table";
   }
 
   chain {{ input_chain_name }} {
