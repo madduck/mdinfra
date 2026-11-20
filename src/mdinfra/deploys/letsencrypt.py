@@ -9,7 +9,7 @@ from pyinfra.api.command import StringCommand
 from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import operation
 from pyinfra.context import host
-from pyinfra.facts.files import File, Sha256File
+from pyinfra.facts.files import Directory, File, Sha256File
 from pyinfra.operations import apt, systemd
 from pyinfra.operations import server as server_ops
 
@@ -48,14 +48,25 @@ def _write_credentials(render: Callable[[], str]) -> Generator[StringCommand]:
     )
 
 
+@operation()
+def _register_account() -> Generator[StringCommand]:
+    """Register the account unless the accounts directory exists."""
+    if not host.get_fact(Directory, path="/var/lib/acmecerts/accounts"):
+        yield StringCommand(
+            f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms",
+            _sudo_user="acmecert",
+        )
+
+
 @deploy(name="letsencrypt")
 def ensure(
     *, server: str, zone: str, tsig_key: str, hash_algo: str = "hmac-sha512"
 ) -> None:
-    """Install dehydrated, start its daily timer, and queue a renewal now.
+    """Install dehydrated, register the account if needed, and start renewal.
 
-    The host must have a domain list and a registered ACME account before
-    renewal can succeed. CNAME records must point from each ACME challenge
+    If `/var/lib/acmecerts/accounts` does not exist as a directory, register
+    and accept the CA terms before installing the daily timer. Renewal
+    requires a domain list. CNAME records must point from each ACME challenge
     name to the corresponding record in the update zone.
 
     Args:
@@ -136,6 +147,11 @@ def ensure(
     _write_credentials(
         render=render_credentials,
         name=_("Install DNS update credentials"),
+        _sudo=True,
+    )
+
+    _register_account(
+        name=_("Register the ACME account and accept the terms"),
         _sudo=True,
     )
 

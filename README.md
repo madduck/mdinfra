@@ -191,19 +191,15 @@ example, point `_acme-challenge.www.example.org.` to
 `www.example.org.validation.example.org.`. The CNAME points the validation
 request to a record that `acmecert` can update.
 
-The deploy queues a renewal in the background and starts `acmecert.timer`. The
-timer runs daily with a random delay of up to three hours. The first run fails
-if the ACME account is not registered or the domain list is missing. If you
-accept the certificate authority's terms, register the account on the target
-host as `acmecert`:
+If `/var/lib/acmecerts/accounts` does not exist as a directory, the deploy runs
+`dehydrated --register --accept-terms` as `acmecert` before it installs the
+timer. This command accepts the certificate authority’s terms on your behalf.
 
-```sh
-sudo -H -u acmecert /usr/local/libexec/acmecert/dehydrated-wrapper --register --accept-terms
-```
-
-Run `sudo systemctl start --no-block acmecert.service` to queue a renewal after
-registration. Run `sudo journalctl -u acmecert.service` to see the result. The
-hook copies the renewed certificate files to `/var/lib/acmecert/<name>/`.
+The deploy starts `acmecert.timer` and queues a renewal in the background. The
+timer runs daily with a random delay of up to three hours. Run
+`sudo journalctl -u acmecert.service` on the target host to see the renewal
+result. The hook copies the renewed certificate files to
+`/var/lib/acmecert/<name>/`.
 
 ### Disable Puppet
 

@@ -20,6 +20,8 @@ from mdinfra.deploys import letsencrypt
 _LIBEXEC = "/usr/local/libexec/acmecert"
 _SYSTEMD = "/etc/systemd/system"
 _ENV = "/etc/dehydrated/env"
+_ACCOUNTS = "/var/lib/acmecerts/accounts"
+_REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
 _QUOTED_TSIG = "TSIG_KEY='$(printf '\"'\"'literal secret'\"'\"')'"
 _ENV_CONTENT = (
@@ -60,6 +62,11 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         if kwargs.get("_stdin"):
             uploads[_ENV] = kwargs["_stdin"]
             assert kwargs["_sudo"] is True
+        if str(command) == _REGISTER:
+            assert kwargs["_sudo"] is True
+            assert kwargs["_sudo_user"] == "acmecert"
+            assert "/etc/dehydrated/conf.d/mdinfra.sh" in uploads
+            assert f"{_SYSTEMD}/acmecert.timer" not in uploads
         return original_run(connector, command, **kwargs)
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
@@ -110,6 +117,7 @@ def test_deploy_installs_and_queues_the_service(
     assert "OnCalendar=daily" in timer
     assert "RandomizedDelaySec=3h" in timer
     assert "WantedBy=timers.target" in timer
+    assert commands.index(_REGISTER) < commands.index("systemctl start acmecert.timer")
     assert commands.index("systemctl daemon-reload") < commands.index(
         "systemctl start acmecert.timer"
     )
@@ -123,6 +131,30 @@ def test_deploy_installs_and_queues_the_service(
         "literal secret" not in record.getMessage()
         for record in caplog.get_records("setup")
     )
+
+
+@pytest.mark.parametrize("mode", ["drwx------", "-rw-------"])
+def test_deploy_skips_registration_only_for_a_directory(
+    state: State, host: Host, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Skip registration when the accounts path is a directory, not a file."""
+    connector = cast(FakeConnector, host.connector)
+    monkeypatch.setitem(
+        connector.data["fake_responses"],
+        f"! (test -e {_ACCOUNTS} ",
+        f"user=acmecert group=acmecert mode={mode} "
+        f"atime=1 mtime=1 ctime=1 size=0 '{_ACCOUNTS}'",
+    )
+    add_deploy(
+        state,
+        letsencrypt.ensure,
+        server="102.0.2.53 53",
+        zone="validation.example.org.",
+        tsig_key=_EXAMPLE_TSIG,
+    )
+    run_ops(state)
+    assert (_REGISTER in connector.executed_commands) == mode.startswith("-")
+    assert "systemctl start acmecert.timer" in connector.executed_commands
 
 
 @pytest.mark.parametrize(
