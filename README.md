@@ -200,10 +200,11 @@ If `/var/lib/acmecerts/accounts` does not exist as a directory, the deploy runs
 `dehydrated --register --accept-terms` as `acmecert` before it installs the
 timer. This command accepts the certificate authority’s terms on your behalf.
 
-The deploy starts `acmecert.timer` and queues a renewal in the background. The
-timer runs daily with a random delay of up to three hours. Run
-`sudo journalctl -u acmecert.service` on the target host to see the renewal
-result. The hook copies the renewed certificate files to
+By default (`immediate=True`), the deploy queues a renewal in the background
+before it installs `acmecert.timer`. Pass `immediate=False` to skip that renewal
+and still install and start the timer. The timer runs daily with a random delay
+of up to three hours. Run `sudo journalctl -u acmecert.service` on the target
+host to see the renewal result. The hook copies the renewed certificate files to
 `/var/lib/acmecert/<name>/`.
 
 ### Disable Puppet

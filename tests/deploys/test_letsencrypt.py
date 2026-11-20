@@ -24,6 +24,7 @@ _DOMAINS_DIR = "/etc/letsencrypt"
 _DOMAINS_PATH = f"{_DOMAINS_DIR}/domains.txt"
 _ACCOUNTS = "/var/lib/acmecerts/accounts"
 _REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
+_QUEUE_RENEWAL = "systemctl start --no-block acmecert.service"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
 _QUOTED_TSIG = "TSIG_KEY='$(printf '\"'\"'literal secret'\"'\"')'"
 _ENV_CONTENT = (
@@ -70,6 +71,9 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
             assert "/etc/dehydrated/conf.d/mdinfra.sh" in uploads
             assert _DOMAINS_PATH in uploads
             assert f"{_SYSTEMD}/acmecert.timer" not in uploads
+        if str(command) == _QUEUE_RENEWAL:
+            assert f"{_SYSTEMD}/acmecert.service" in uploads
+            assert f"{_SYSTEMD}/acmecert.timer" not in uploads
         return original_run(connector, command, **kwargs)
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
@@ -94,7 +98,7 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
 def test_deploy_installs_and_queues_the_service(
     host: Host, deployed_files: dict[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Install the units and files before asking systemd to run the service."""
+    """Install the service and queue renewal before installing the timer."""
     commands = cast(FakeConnector, host.connector).executed_commands
     assert any("groupadd" in cmd and "acmecert" in cmd for cmd in commands)
     assert (
@@ -133,13 +137,15 @@ def test_deploy_installs_and_queues_the_service(
     assert "OnCalendar=daily" in timer
     assert "RandomizedDelaySec=3h" in timer
     assert "WantedBy=timers.target" in timer
-    assert commands.index(_REGISTER) < commands.index("systemctl start acmecert.timer")
-    assert commands.index("systemctl daemon-reload") < commands.index(
-        "systemctl start acmecert.timer"
+    loaded = commands.index("systemctl daemon-reload")
+    queued = commands.index(_QUEUE_RENEWAL)
+    assert commands.index(_REGISTER) < loaded < queued
+    assert (
+        queued
+        < commands.index("systemctl daemon-reload", queued)
+        < commands.index("systemctl start acmecert.timer")
     )
-    assert commands.index("systemctl enable acmecert.timer") < commands.index(
-        "systemctl start --no-block acmecert.service"
-    )
+    assert queued < commands.index("systemctl enable acmecert.timer")
     assert deployed_files[_ENV] == _ENV_CONTENT
     assert any("chmod 0640" in cmd and "chgrp acmecert" in cmd for cmd in commands)
     assert _EXAMPLE_TSIG not in "\n".join(commands)
@@ -147,6 +153,28 @@ def test_deploy_installs_and_queues_the_service(
         "literal secret" not in record.getMessage()
         for record in caplog.get_records("setup")
     )
+
+
+def test_deploy_can_skip_the_immediate_renewal(state: State, host: Host) -> None:
+    """Register the account and start the timer without queuing a renewal."""
+    add_deploy(
+        state,
+        letsencrypt.ensure,
+        server="102.0.2.53 53",
+        zone="validation.example.org.",
+        tsig_key=_EXAMPLE_TSIG,
+        domains=["www.example.org"],
+        immediate=False,
+    )
+    run_ops(state)
+    commands = cast(FakeConnector, host.connector).executed_commands
+    assert _QUEUE_RENEWAL not in commands
+    assert (
+        commands.index(_REGISTER)
+        < commands.index("systemctl daemon-reload")
+        < commands.index("systemctl start acmecert.timer")
+    )
+    assert "systemctl enable acmecert.timer" in commands
 
 
 @pytest.mark.parametrize("mode", ["drwx------", "-rw-------"])

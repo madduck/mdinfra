@@ -67,6 +67,7 @@ def ensure(
     tsig_key: str,
     domains: list[str | list[str]],
     hash_algo: str = "hmac-sha512",
+    immediate: bool = True,
 ) -> None:
     """Configure dehydrated and schedule certificate renewal.
 
@@ -81,6 +82,7 @@ def ensure(
         tsig_key: Base64-encoded secret for signing DNS updates.
         domains: One string or list of names per certificate.
         hash_algo: Hash algorithm for signing DNS updates.
+        immediate: Queue a renewal before installing the daily timer.
     """
     server_ops.group(
         name=_("Create the certificate renewal group"),
@@ -184,31 +186,34 @@ def ensure(
         _sudo=True,
     )
 
-    service, timer = (
-        write_template(
-            ManagedFile(
-                f"/etc/systemd/system/{unit}",
-                f"letsencrypt/{unit}.j2",
-                {},
-                "0644",
-                "root",
-                "root",
-            ),
-            sudo=True,
+    service_unit, timer_unit = (
+        ManagedFile(
+            f"/etc/systemd/system/{unit}",
+            f"letsencrypt/{unit}.j2",
+            {},
+            "0644",
+            "root",
+            "root",
         )
         for unit in ("acmecert.service", "acmecert.timer")
     )
-    reload_if_changed(service, timer, name=_("Load the certificate renewal units"))
+    service = write_template(service_unit, sudo=True)
+    if immediate:
+        reload_if_changed(service, name=_("Load the certificate renewal service"))
+        # Use the same unit as the timer so the two jobs cannot overlap.
+        server_ops.shell(
+            name=_("Queue certificate renewal without waiting for it to finish"),
+            commands="systemctl start --no-block acmecert.service",
+            _sudo=True,
+        )
+
+    timer = write_template(timer_unit, sudo=True)
+    pending_units = (timer,) if immediate else (service, timer)
+    reload_if_changed(*pending_units, name=_("Load the certificate renewal units"))
     systemd.service(
         name=_("Enable and start the daily certificate renewal timer"),
         service="acmecert.timer",
         running=True,
         enabled=True,
-        _sudo=True,
-    )
-    # Use the same unit as the timer so the two jobs cannot overlap.
-    server_ops.shell(
-        name=_("Queue certificate renewal without waiting for it to finish"),
-        commands="systemctl start --no-block acmecert.service",
         _sudo=True,
     )
