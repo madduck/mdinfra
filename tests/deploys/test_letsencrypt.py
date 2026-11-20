@@ -20,6 +20,8 @@ from mdinfra.deploys import letsencrypt
 _LIBEXEC = "/usr/local/libexec/acmecert"
 _SYSTEMD = "/etc/systemd/system"
 _ENV = "/etc/dehydrated/env"
+_DOMAINS_DIR = "/etc/letsencrypt"
+_DOMAINS_PATH = f"{_DOMAINS_DIR}/domains.txt"
 _ACCOUNTS = "/var/lib/acmecerts/accounts"
 _REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
@@ -66,6 +68,7 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
             assert kwargs["_sudo"] is True
             assert kwargs["_sudo_user"] == "acmecert"
             assert "/etc/dehydrated/conf.d/mdinfra.sh" in uploads
+            assert _DOMAINS_PATH in uploads
             assert f"{_SYSTEMD}/acmecert.timer" not in uploads
         return original_run(connector, command, **kwargs)
 
@@ -78,6 +81,11 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         server="102.0.2.53 53",
         zone="validation.example.org.",
         tsig_key=_EXAMPLE_TSIG,
+        domains=[
+            "mail.example.org",
+            ["example.org", "www.example.org"],
+            "git.example.org",
+        ],
     )
     run_ops(state)
     return uploads
@@ -109,7 +117,15 @@ def test_deploy_installs_and_queues_the_service(
     assert "CONTACT_EMAIL=root@host.example.org" in deployed_files[config]
     assert "BASEDIR=/var/lib/acmecert" in deployed_files[config]
     assert "CHALLENGETYPE=dns-01" in deployed_files[config]
+    assert f"DOMAINS_TXT={_DOMAINS_PATH}" in deployed_files[config]
     assert f"chmod 644 {config}" in commands
+    assert deployed_files[_DOMAINS_PATH] == (
+        "mail.example.org\nexample.org www.example.org\ngit.example.org"
+    )
+    assert commands.index(f"mkdir -p {_DOMAINS_DIR}") < commands.index(
+        f"chmod 644 {_DOMAINS_PATH}"
+    )
+    assert f"chown root:root {_DOMAINS_PATH}" in commands
     service = deployed_files[f"{_SYSTEMD}/acmecert.service"]
     assert "User=acmecert" in service
     assert f"ExecStart={_LIBEXEC}/dehydrated-wrapper --cron" in service
@@ -151,6 +167,7 @@ def test_deploy_skips_registration_only_for_a_directory(
         server="102.0.2.53 53",
         zone="validation.example.org.",
         tsig_key=_EXAMPLE_TSIG,
+        domains=["www.example.org"],
     )
     run_ops(state)
     assert (_REGISTER in connector.executed_commands) == mode.startswith("-")
@@ -197,6 +214,7 @@ def test_deploy_preserves_matching_credentials(
         server="102.0.2.53 53",
         zone="validation.example.org.",
         tsig_key=_EXAMPLE_TSIG,
+        domains=["www.example.org"],
         hash_algo=hash_algo,
     )
     run_ops(state)

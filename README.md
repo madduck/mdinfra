@@ -175,6 +175,7 @@ letsencrypt.ensure(
     server="dns.example.org",
     zone="validation.example.org",
     tsig_key=dns_update_secret,
+    domains=["mail.example.org", ["example.org", "www.example.org"]],
 )
 ```
 
@@ -185,7 +186,11 @@ Base64-encoded `tsig_key` from your secret store. Pass `hash_algo` if the key
 uses an algorithm other than `hmac-sha512`. The deploy writes these values to
 `/etc/dehydrated/env` as `root:acmecert` with mode `0640`.
 
-Add the certificate names to `/etc/dehydrated/domains.txt` on the target host.
+Pass one entry in `domains` for each certificate. Use a string for one name or
+an inner list for multiple names on one certificate. The deploy writes one entry
+per line to `/etc/letsencrypt/domains.txt`. It separates names on the same line
+with spaces.
+
 For each name, point its `_acme-challenge` CNAME to `<name>.<zone>.`. For
 example, point `_acme-challenge.www.example.org.` to
 `www.example.org.validation.example.org.`. The CNAME points the validation

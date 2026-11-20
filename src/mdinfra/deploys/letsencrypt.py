@@ -10,7 +10,7 @@ from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import operation
 from pyinfra.context import host
 from pyinfra.facts.files import Directory, File, Sha256File
-from pyinfra.operations import apt, systemd
+from pyinfra.operations import apt, files, systemd
 from pyinfra.operations import server as server_ops
 
 from ..facts.server import Hostname
@@ -19,6 +19,7 @@ from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
 _ENV = "/etc/dehydrated/env"
+_DOMAINS_DIR = "/etc/letsencrypt"
 _HOME = "/var/lib/acmecert"
 _LIBEXEC = "/usr/local/libexec/acmecert"
 
@@ -60,19 +61,25 @@ def _register_account() -> Generator[StringCommand]:
 
 @deploy(name="letsencrypt")
 def ensure(
-    *, server: str, zone: str, tsig_key: str, hash_algo: str = "hmac-sha512"
+    *,
+    server: str,
+    zone: str,
+    tsig_key: str,
+    domains: list[str | list[str]],
+    hash_algo: str = "hmac-sha512",
 ) -> None:
-    """Install dehydrated, register the account if needed, and start renewal.
+    """Configure dehydrated and schedule certificate renewal.
 
-    If `/var/lib/acmecerts/accounts` does not exist as a directory, register
-    and accept the CA terms before installing the daily timer. Renewal
-    requires a domain list. CNAME records must point from each ACME challenge
-    name to the corresponding record in the update zone.
+    Write the domain list to `/etc/letsencrypt/domains.txt`. If
+    `/var/lib/acmecerts/accounts` does not exist as a directory, register
+    and accept the CA terms before installing the daily timer. CNAME records
+    must point from each ACME challenge name to its record in the update zone.
 
     Args:
         server: DNS update server, optionally followed by a space and port.
         zone: DNS update zone, also used as the name of the TSIG key.
         tsig_key: Base64-encoded secret for signing DNS updates.
+        domains: One string or list of names per certificate.
         hash_algo: Hash algorithm for signing DNS updates.
     """
     server_ops.group(
@@ -100,9 +107,15 @@ def ensure(
         _sudo=True,
     )
     ensure_directory(_LIBEXEC)
+    files.directory(
+        name=_("Create the directory for the certificate domain list"),
+        path=_DOMAINS_DIR,
+        _sudo=True,
+    )
 
     def managed_files() -> tuple[ManagedFile, ...]:
         fqdn: str = host.get_fact(Hostname, fqdn=True, _sudo=False)
+        domains_path = f"{_DOMAINS_DIR}/domains.txt"
         return (
             *(
                 ManagedFile(
@@ -122,7 +135,23 @@ def ensure(
             ManagedFile(
                 "/etc/dehydrated/conf.d/mdinfra.sh",
                 "letsencrypt/mdinfra.sh.j2",
-                {"contact_email": quote(f"root@{fqdn}")},
+                {
+                    "contact_email": quote(f"root@{fqdn}"),
+                    "domains_path": domains_path,
+                },
+                "0644",
+                "root",
+                "root",
+            ),
+            ManagedFile(
+                domains_path,
+                "letsencrypt/domains.txt.j2",
+                {
+                    "contents": "\n".join(
+                        entry if isinstance(entry, str) else " ".join(entry)
+                        for entry in domains
+                    )
+                },
                 "0644",
                 "root",
                 "root",
