@@ -237,6 +237,36 @@ If you only need issuance, use `mdinfra.deploys.letsencrypt.ensure()` with the
 same DNS arguments. Pass one string or list of names per certificate in
 `domains`. This deploy does not configure any service subscriptions.
 
+### Postfix Submission client
+
+Call `mdinfra.deploys.postfix.client()` on Debian hosts that send mail through a
+Submission relay. Submission is the SMTP service that accepts outgoing mail from
+authorised clients. The deployment installs Postfix and writes
+`/etc/postfix/main.cf`. It keeps the SMTP listener on loopback and verifies the
+relay’s TLS certificate. Declare a certificate that Postfix can use as a TLS
+client in the open `Certificates` context.
+
+```python
+from mdinfra.contexts.certificates import Certificates
+from mdinfra.deploys import postfix
+
+relay = postfix.Relay("submission.example.org")
+client = postfix.SubmissionClient(relay, certificate="build.example.org")
+
+with Certificates(
+    server="dns.example.org",
+    zone="validation.example.org",
+    tsig_key=dns_update_secret,
+) as certificates:
+    certificates.issue(client.certificate)
+    postfix.client(settings=client, certificates=certificates)
+```
+
+`Relay` takes the DNS name that the client uses to connect and verify TLS. The
+port defaults to `587`. The deployment reloads Postfix after a configuration
+change. If the listening address setting changes, the deployment restarts
+Postfix instead. A certificate update only triggers a reload.
+
 ### Disable Puppet
 
 The Puppet deploy stops `puppet.service` and masks it so systemd cannot start it
