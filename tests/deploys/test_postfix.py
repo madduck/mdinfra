@@ -1,7 +1,7 @@
 """Test Postfix roles against a fake Debian host."""
 
 from collections.abc import Callable
-from hashlib import sha256
+from hashlib import sha1, sha256
 from io import IOBase
 from pathlib import Path
 from subprocess import run  # nosec B404
@@ -20,7 +20,7 @@ from pyinfra.connectors.fake import FakeConnector
 from pyinfra.connectors.util import CommandOutput
 from pyinfra.context import host as current_host
 from pyinfra.facts.apt import AptPackages
-from pyinfra.facts.files import File, FileContents, Sha256File
+from pyinfra.facts.files import File, FileContents, Sha1File, Sha256File
 
 from mdinfra.contexts.certificates import Certificate, Certificates
 from mdinfra.deploys import postfix
@@ -56,6 +56,7 @@ def uploaded(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     ) -> bool:
         assert isinstance(src, IOBase)
         assert kwargs["_sudo"]
+        src.seek(0)
         contents[dest] = src.read()
         src.seek(0)
         return original(connector, src, dest, **kwargs)
@@ -140,7 +141,9 @@ _RELAY_NODE = f"@fake/{_RELAY}"
 _CLIENTS = [f"@fake/{name}.example.org" for name in ("build", "batch", "other", "alt")]
 
 
-def _fact_command(fact: type[FileContents | File | Sha256File], path: str) -> str:
+def _fact_command(
+    fact: type[FileContents | File | Sha1File | Sha256File], path: str
+) -> str:
     command: Callable[[str], StringCommand] = fact().command
     return str(command(path))
 
@@ -371,3 +374,51 @@ def test_failed_compilation_preserves_the_live_map(
     assert source.read_text(encoding="utf-8") == entries
     assert database.read_text(encoding="utf-8") == entries
     assert sorted(tmp_path.glob(".relay-ccerts.*")) == []
+
+
+@pytest.mark.parametrize(
+    ("same_text", "indexed"), [(False, True), (True, False), (True, True)]
+)
+def test_aliases_compile_only_when_needed(
+    state: State,
+    host: Host,
+    uploaded: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    same_text: bool,
+    indexed: bool,
+) -> None:
+    """Compile changed aliases or a missing index, then reload Postfix."""
+    connector = cast(FakeConnector, host.connector)
+    responses = connector.data["fake_responses"]
+    path = "/etc/aliases"
+    entries = "postmaster: root\nroot: support@example.org\n"
+    for file, present in [(path, same_text), (path + ".db", indexed)]:
+        if present:
+            monkeypatch.setitem(
+                responses,
+                _fact_command(File, file),
+                "user=root group=root mode=-rw-r--r-- atime=1 mtime=1 ctime=1 "
+                f"size={len(entries)} '{file}'",
+            )
+    if same_text:
+        digest = sha1(entries.encode(), usedforsecurity=False).hexdigest()
+        monkeypatch.setitem(responses, _fact_command(Sha1File, path), f"{digest}  -")
+
+    def configure() -> None:
+        postfix.aliases(entries={"root": "support@example.org", "postmaster": "root"})
+
+    add_deploy(state, configure)
+    run_ops(state)
+    if same_text:
+        assert not uploaded
+    else:
+        assert uploaded == {path: entries}
+    needs_build = not (same_text and indexed)
+    commands = connector.executed_commands
+    assert ("umask 022; newaliases" in commands) == needs_build
+    reloads = [
+        command for command in commands if "systemctl reload postfix.service" in command
+    ]
+    assert bool(reloads) == needs_build
+    if reloads:
+        assert commands.index("umask 022; newaliases") < commands.index(reloads[0])

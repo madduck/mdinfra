@@ -313,6 +313,11 @@ fingerprint is missing or map compilation fails, the live map stays in place. On
 success, Postfix reloads only if the deploy installs a new map. Omit `clients`
 to leave the map unmanaged. Pass an empty mapping to publish an empty map.
 
+Use `postfix.aliases(entries={"postmaster": "root", "root": "ops@example.org"})`
+if the host needs a managed `/etc/aliases`. Pass the complete alias mapping.
+Postfix must use `/etc/aliases` for its alias database. The deploy runs
+`newaliases` if the file changes or the database is missing.
+
 ### Disable Puppet
 
 The Puppet deploy stops `puppet.service` and masks it so systemd cannot start it

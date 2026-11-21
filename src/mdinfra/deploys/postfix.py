@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from gettext import gettext as _
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,7 +17,7 @@ from pyinfra.context import host
 from pyinfra.facts.apt import AptPackages
 from pyinfra.facts.files import File, Sha256File
 from pyinfra.facts.server import Command
-from pyinfra.operations import apt, systemd
+from pyinfra.operations import apt, files, systemd
 from pyinfra.operations import server as server_ops
 from pyinfra.operations.util import any_changed
 from pyinfra_collector.collector import FactCollector, fact_id
@@ -254,3 +255,33 @@ def server(
         )
         _apply_changes(written)
     _enable()
+
+
+@deploy(name="postfix-aliases")
+def aliases(*, entries: Mapping[str, str]) -> None:
+    """Write local mail aliases and rebuild the Postfix alias database.
+
+    Args:
+        entries: Complete mapping of local alias names to Postfix destinations.
+    """
+    path = "/etc/aliases"
+    written = files.put(
+        name=_("Write local mail aliases"),
+        src=StringIO(
+            "".join(f"{name}: {target}\n" for name, target in sorted(entries.items()))
+        ),
+        dest=path,
+        user="root",
+        group="root",
+        mode="0644",
+        create_remote_dir=False,
+        _sudo=True,
+    )
+    indexed = host.get_fact(File, path=f"{path}.db", _sudo=True) is not None
+    built = server_ops.shell(
+        name=_("Build the Postfix alias database"),
+        commands="umask 022; newaliases",
+        _if=any_changed(written) if indexed else None,
+        _sudo=True,
+    )
+    _apply_changes(built)
