@@ -69,38 +69,6 @@ sync_cert() {
   # sync "${KEYFILE}" "${CERTFILE} "${FULLCHAINFILE}" "${CHAINFILE}" "${REQUESTFILE}"
 }
 
-deploy_cert() {
-  local DOMAIN="${1}" KEYFILE="${2}" CERTFILE="${3}" FULLCHAINFILE="${4}" CHAINFILE="${5}" TIMESTAMP="${6}"
-
-  # This hook is called once for each certificate that has been
-  # produced. Here you might, for instance, copy your new certificates
-  # to service-specific locations and reload the service.
-  #
-  # Parameters:
-  # - DOMAIN
-  #   The primary domain name, i.e. the certificate common
-  #   name (CN).
-  # - KEYFILE
-  #   The path of the file containing the private key.
-  # - CERTFILE
-  #   The path of the file containing the signed certificate.
-  # - FULLCHAINFILE
-  #   The path of the file containing the full certificate chain.
-  # - CHAINFILE
-  #   The path of the file containing the intermediate certificate(s).
-  # - TIMESTAMP
-  #   Timestamp when the specified certificate was created.
-
-  # Simple example: Copy file to nginx config
-  # cp "${KEYFILE}" "${FULLCHAINFILE}" /etc/nginx/ssl/; chown -R nginx: /etc/nginx/ssl
-  # systemctl reload nginx
-  mkdir --parent "$HOME/$DOMAIN"
-  cp --dereference --preserve --update --target-directory "${HOME}/$DOMAIN" \
-    "$KEYFILE" "$CERTFILE" "$FULLCHAINFILE" "$CHAINFILE"
-
-  logger -t dehydrated "Installed X.509 certificate files in $HOME/$DOMAIN"
-}
-
 deploy_ocsp() {
   local DOMAIN="${1}" OCSPFILE="${2}" TIMESTAMP="${3}"
 
@@ -255,6 +223,6 @@ _nsupdate() {
 
 HANDLER="$1"
 shift
-if [[ "${HANDLER}" =~ ^(deploy_challenge|clean_challenge|sync_cert|deploy_cert|deploy_ocsp|unchanged_cert|invalid_challenge|request_failure|generate_csr|startup_hook|exit_hook)$ ]]; then
+if [[ "${HANDLER}" =~ ^(deploy_challenge|clean_challenge|sync_cert|deploy_ocsp|unchanged_cert|invalid_challenge|request_failure|generate_csr|startup_hook|exit_hook)$ ]]; then
   "$HANDLER" "$@"
 fi

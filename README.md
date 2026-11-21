@@ -164,20 +164,46 @@ separate result for each host.
 
 ### Let's Encrypt certificates
 
-Use `mdinfra.deploys.letsencrypt.ensure()` on a Debian host that runs systemd.
-The deploy installs dehydrated and the `nsupdate` DNS tool. The `acmecert`
-system account runs renewals and stores its files under `/var/lib/acmecert`.
+Use `mdinfra.contexts.certificates.Certificates` in a deploy for a Debian host
+that runs systemd. Declare each certificate once with `issue()`. Call `use()`
+for each service that needs it. Pass the returned `Certificate` to the daemon’s
+configuration template. Use `tls.fullchain` for the chain and `tls.private_key`
+for the key.
 
 ```python
-from mdinfra.deploys import letsencrypt
+from pyinfra.operations import files
 
-letsencrypt.ensure(
+from mdinfra.contexts.certificates import Certificates
+
+with Certificates(
     server="dns.example.org",
     zone="validation.example.org",
     tsig_key=dns_update_secret,
-    domains=["mail.example.org", ["example.org", "www.example.org"]],
-)
+) as certificates:
+    certificates.issue("example.org", "www.example.org")
+    tls = certificates.use("example.org", service="nginx.service")
+    files.template(
+        src="templates/nginx/site.conf.j2",
+        dest="/etc/nginx/sites-available/site.conf",
+        tls=tls,
+        _sudo=True,
+    )
 ```
+
+Use the primary name from `issue()` to subscribe another service to the same
+certificate. Pass the full systemd unit name to `use()`. For an additional name
+on a certificate, you can use a wildcard such as `*.example.org`. By default,
+the published key belongs to `root` and the `root` group. For a service that
+runs without root, pass its existing group as `group` to `issue()`. All
+subscribers to that certificate use the same key and chain.
+
+When the context closes without an error, it installs dehydrated and `nsupdate`,
+a tool that updates DNS records. The `acmecert` account runs dehydrated. After
+each renewal run, systemd starts a separate publisher. If a key or chain
+changes, the publisher selects both files together before it reloads the
+affected services. Each active service gets at most one reload per run, even if
+it uses several changed certificates. The publisher does not start or restart
+services. If a reload fails, the publisher retries it on its next run.
 
 Pass the DNS update server as `server`. To specify a port, add a space and the
 port number after the server name. Pass the update zone as `zone`. The TSIG key
@@ -185,11 +211,6 @@ name must match the zone. TSIG is the method that signs the DNS updates. Get the
 Base64-encoded `tsig_key` from your secret store. Pass `hash_algo` if the key
 uses an algorithm other than `hmac-sha512`. The deploy writes these values to
 `/etc/dehydrated/env` as `root:acmecert` with mode `0640`.
-
-Pass one entry in `domains` for each certificate. Use a string for one name or
-an inner list for multiple names on one certificate. The deploy writes one entry
-per line to `/etc/letsencrypt/domains.txt`. It separates names on the same line
-with spaces.
 
 For each name, point its `_acme-challenge` CNAME to `<name>.<zone>.`. For
 example, point `_acme-challenge.www.example.org.` to
@@ -203,9 +224,18 @@ timer. This command accepts the certificate authority’s terms on your behalf.
 By default (`immediate=True`), the deploy queues a renewal in the background
 before it installs `acmecert.timer`. Pass `immediate=False` to skip that renewal
 and still install and start the timer. The timer runs daily with a random delay
-of up to three hours. Run `sudo journalctl -u acmecert.service` on the target
-host to see the renewal result. The hook copies the renewed certificate files to
-`/var/lib/acmecert/<name>/`.
+of up to three hours. On a new host, wait for the first publication before you
+start a service that needs the files. A subscription does not apply changes to
+the daemon’s own configuration.
+
+To see the renewal and publication results, run
+`sudo journalctl -u acmecert.service -u acmecert-publish.service` on the target
+host. To retry publication without requesting certificates, run
+`sudo systemctl start acmecert-publish.service`.
+
+If you only need issuance, use `mdinfra.deploys.letsencrypt.ensure()` with the
+same DNS arguments. Pass one string or list of names per certificate in
+`domains`. This deploy does not configure any service subscriptions.
 
 ### Disable Puppet
 

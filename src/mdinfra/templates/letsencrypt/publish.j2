@@ -1,0 +1,78 @@
+#!/bin/sh
+set -eu
+umask 077
+
+source=/var/lib/acmecert/certs
+pending="$STATE_DIRECTORY/.pending"
+install -d -m 0700 -- "$pending"
+
+publish() (
+  name=$1 group=$2
+  shift 2
+  issued="$source/$name"
+  dest="$STATE_DIRECTORY/$name"
+
+  # Follow dehydrated's links only with the renewal account's access.
+  if ! runuser -u acmecert -- test -s "$issued/fullchain.pem" ||
+     ! runuser -u acmecert -- test -s "$issued/privkey.pem"; then
+    return 0
+  fi
+
+  install -d -m 0750 -g "$group" -- "$dest"
+  stage=$(mktemp -d "$dest/.incoming.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  pair="$stage/pair"
+  install -d -m 0750 -g "$group" -- "$pair"
+  for file in fullchain.pem privkey.pem; do
+    runuser -u acmecert -- cat -- "$issued/$file" > "$pair/$file"
+  done
+
+  selected="$dest/current"
+  if cmp -s -- "$pair/fullchain.pem" "$selected/fullchain.pem" &&
+     cmp -s -- "$pair/privkey.pem" "$selected/privkey.pem"; then
+    chgrp -- "$group" "$selected/." "$selected/fullchain.pem" "$selected/privkey.pem"
+    chmod 0640 -- "$selected/fullchain.pem" "$selected/privkey.pem"
+    return 0
+  fi
+
+  chgrp -- "$group" "$pair/fullchain.pem" "$pair/privkey.pem"
+  chmod 0640 -- "$pair/fullchain.pem" "$pair/privkey.pem"
+
+  # Write the inactive slot and select both files in one rename.
+  slot=slot-a
+  if [ "$(readlink -- "$selected")" = "$slot" ]; then
+    slot=slot-b
+  fi
+  rm -rf -- "$dest/$slot"
+  mv -T -- "$pair" "$dest/$slot"
+  ln -s -- "$slot" "$stage/current"
+  for unit do
+    : > "$pending/$unit"
+  done
+  mv -Tf -- "$stage/current" "$selected"
+  printf 'Published the certificate for %s.\n' "$name"
+)
+
+{% for certificate in certificates %}
+publish {{ certificate }}
+{% endfor %}
+
+# Reload once per service after all of its certificates are in place.
+failed=0
+for unit in {{ units }}; do
+  [ -f "$pending/$unit" ] || continue
+  if ! active=$(systemctl show --property=ActiveState --value -- "$unit"); then
+    failed=1
+    continue
+  fi
+  case "$active" in
+    active|reloading)
+      if ! systemctl reload -- "$unit"; then
+        failed=1
+        continue
+      fi
+      ;;
+  esac
+  rm -- "$pending/$unit"
+done
+exit "$failed"

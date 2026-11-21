@@ -120,6 +120,7 @@ def test_deploy_installs_and_queues_the_service(
     config = "/etc/dehydrated/conf.d/mdinfra.sh"
     assert "CONTACT_EMAIL=root@host.example.org" in deployed_files[config]
     assert "BASEDIR=/var/lib/acmecert" in deployed_files[config]
+    assert 'CERTDIR="$BASEDIR/certs"' in deployed_files[config]
     assert "CHALLENGETYPE=dns-01" in deployed_files[config]
     assert f"DOMAINS_TXT={_DOMAINS_PATH}" in deployed_files[config]
     assert f"chmod 644 {config}" in commands
@@ -269,6 +270,33 @@ def test_wrapper_uses_packaged_config(
         "/etc/dehydrated/config",
         "--cron",
     ]
+
+
+def test_hook_does_not_copy_issued_files(
+    deployed_files: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leave publication to the service rather than the unprivileged hook."""
+    credentials = tmp_path / "credentials"
+    credentials.touch()
+    hook = tmp_path / "dehydrated-hook"
+    hook.write_text(
+        deployed_files[f"{_LIBEXEC}/{hook.name}"].replace(_ENV, str(credentials)),
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    files = [
+        tmp_path / f"{name}.pem" for name in ("privkey", "cert", "fullchain", "chain")
+    ]
+    for file in files:
+        file.touch()
+
+    run(  # nosec B603
+        [str(hook), "deploy_cert", "example.org", *map(str, files), "1"],
+        check=True,
+        timeout=5,
+    )
+    assert not (tmp_path / "example.org").exists()
 
 
 @pytest.mark.parametrize(

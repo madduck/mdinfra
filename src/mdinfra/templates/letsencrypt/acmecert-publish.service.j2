@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish Let's Encrypt certificates and reload their services
+After=acmecert.service
+
+[Service]
+Type=oneshot
+StateDirectory=mdinfra-certificates
+StateDirectoryMode=0755
+ExecStart=/usr/local/libexec/mdinfra-certificates/publish

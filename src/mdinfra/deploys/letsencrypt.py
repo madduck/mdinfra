@@ -75,6 +75,8 @@ def ensure(
     `/var/lib/acmecerts/accounts` does not exist as a directory, register
     and accept the CA terms before installing the daily timer. CNAME records
     must point from each ACME challenge name to its record in the update zone.
+    This deploy only sets up issuance. Use ``Certificates`` to publish the
+    files for services and reload them after changes.
 
     Args:
         server: DNS update server, optionally followed by a space and port.

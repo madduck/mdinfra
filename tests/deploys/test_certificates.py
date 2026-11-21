@@ -1,0 +1,280 @@
+"""Test certificate subscriptions and the Debian publication service."""
+
+from grp import getgrgid
+from io import IOBase
+from os import getgid
+from pathlib import Path
+from subprocess import CompletedProcess, run  # nosec B404
+from typing import Any, cast
+
+import pytest
+from pyinfra.api.deploy import add_deploy
+from pyinfra.api.host import Host
+from pyinfra.api.operations import run_ops
+from pyinfra.api.state import State
+from pyinfra.connectors.fake import FakeConnector
+
+from mdinfra.contexts.certificates import Certificates
+
+_WEB = "example.org"
+_MAIL = "mail.example.org"
+_UNUSED = "other.example.org"
+_NGINX = "nginx.service"
+_DOVECOT = "dovecot.service"
+_POSTFIX = "postfix@main.service"
+_ACCOUNT = "acmecert.service"
+_PUBLISH = "acmecert-publish.service"
+_SCRIPT = "/usr/local/libexec/mdinfra-certificates/publish"
+_DATA = "/var/lib/mdinfra-certificates"
+_SYSTEMD = "/etc/systemd/system"
+RESPONSES = {
+    "fake_responses": {
+        "uname -s": "Linux",
+        "command -v useradd": "/usr/sbin/useradd",
+        "hostname --fqdn": "host.example.org",
+    },
+}
+
+
+def _certificates(*, immediate: bool = True) -> Certificates:
+    return Certificates(
+        server="dns.example.org",
+        zone="validation.example.org",
+        tsig_key="dGVzdA==",
+        immediate=immediate,
+    )
+
+
+@pytest.fixture
+def installed(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """Schedule independent subscribers and capture the files for the host."""
+    uploads: dict[str, str] = {}
+    put_file = FakeConnector.put_file
+
+    def upload(
+        connector: FakeConnector, source: str | IOBase, dest: str, **kwargs: Any
+    ) -> bool:
+        assert isinstance(source, IOBase)
+        uploads[dest] = source.read()
+        source.seek(0)
+        assert kwargs["_sudo"] is True
+        return put_file(connector, source, dest, **kwargs)
+
+    def configure() -> None:
+        group = getgrgid(getgid()).gr_name
+        with _certificates() as certs:
+            certs.issue(_WEB, "www.example.org", "*.example.org", group=group)
+            certs.issue(_WEB, "www.example.org", "*.example.org", group=group)
+            certs.issue(_MAIL, group=group)
+            certs.issue(_UNUSED)
+            web = certs.use(_WEB, service=_NGINX)
+            assert certs.use(_WEB, service=_NGINX) == web
+            assert certs.use(_WEB, service=_DOVECOT) == web
+            assert web.fullchain == f"{_DATA}/{_WEB}/current/fullchain.pem"
+            assert web.private_key == f"{_DATA}/{_WEB}/current/privkey.pem"
+            certs.use(_MAIL, service=_NGINX)
+            certs.use(_MAIL, service=_POSTFIX)
+
+    monkeypatch.setattr(FakeConnector, "put_file", upload)
+    add_deploy(state, configure)
+    run_ops(state)
+    return uploads
+
+
+def test_context_installs_publication_before_queuing_renewal(
+    installed: dict[str, str], host: Host
+) -> None:
+    """Install an ordered publisher and let dehydrated run without root."""
+    assert installed["/etc/letsencrypt/domains.txt"].splitlines() == [
+        f"{_WEB} www.example.org *.example.org",
+        _MAIL,
+        _UNUSED,
+    ]
+    assert "User=acmecert" in installed[f"{_SYSTEMD}/{_ACCOUNT}"]
+    assert (
+        f"Wants={_PUBLISH}"
+        in installed[f"{_SYSTEMD}/{_ACCOUNT}.d/50-publish-certificates.conf"]
+    )
+    unit = installed[f"{_SYSTEMD}/{_PUBLISH}"]
+    assert f"After={_ACCOUNT}" in unit
+    assert f"ExecStart={_SCRIPT}" in unit
+    assert "StateDirectory=mdinfra-certificates" in unit
+    commands = cast(FakeConnector, host.connector).executed_commands
+    queue = commands.index(f"systemctl start --no-block {_ACCOUNT}")
+    assert commands.index(f"chmod 755 {_SCRIPT}") < queue
+    assert commands.index("systemctl daemon-reload") < queue
+
+
+def test_context_can_wait_for_the_timer(state: State, host: Host) -> None:
+    """Install daily renewal without queuing an immediate run."""
+
+    def configure() -> None:
+        with _certificates(immediate=False) as certs:
+            certs.issue(_WEB)
+            certs.use(_WEB, service=_NGINX)
+
+    add_deploy(state, configure)
+    run_ops(state)
+    commands = cast(FakeConnector, host.connector).executed_commands
+    assert f"systemctl start --no-block {_ACCOUNT}" not in commands
+    assert "systemctl start acmecert.timer" in commands
+
+
+def test_context_rejects_ambiguous_or_unsafe_subscriptions(state: State) -> None:
+    """Reject conflicting definitions and names that are not literal units."""
+    certs = _certificates(immediate=False)
+    with pytest.raises(RuntimeError, match="closed"):
+        certs.issue(_WEB)
+
+    def configure() -> None:
+        with pytest.raises(RuntimeError, match="cancel"), certs:
+            certs.issue(_WEB)
+            with pytest.raises(ValueError, match="conflicting uses"):
+                certs.issue(_WEB, "www.example.org")
+            for name, alternatives in [("../escape", ()), (_WEB, ("bad\nname",))]:
+                with pytest.raises(ValueError, match="DNS name"):
+                    certs.issue(name, *alternatives)
+            with pytest.raises(ValueError, match="group"):
+                certs.issue(_MAIL, group="www:data")
+            with pytest.raises(ValueError, match="service unit"):
+                certs.use(_WEB, service="nginx*.service")
+            with pytest.raises(ValueError, match="Declare"):
+                certs.use(_MAIL, service=_NGINX)
+            raise RuntimeError("cancel")
+
+    add_deploy(state, configure)
+    with pytest.raises(RuntimeError, match="closed"):
+        certs.use(_WEB, service=_NGINX)
+
+
+class Publisher:
+    """Run the rendered publisher against test files and fake host commands."""
+
+    def __init__(
+        self, work: Path, installed: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Set up the source, state, and command stubs outside the real host."""
+        self.source = work / "issued"
+        self.state = work / "published"
+        self.state.mkdir()
+        self.log = work / "reloads"
+        self.fail = work / "fail"
+        self.script = work / "publish"
+        self.script.write_text(
+            installed[_SCRIPT].replace("/var/lib/acmecert/certs", str(self.source)),
+            encoding="utf-8",
+        )
+        runuser = work / "runuser"
+        runuser.write_text(
+            '#!/bin/sh\nset -eu\n[ "$1 $2 $3" = "-u acmecert --" ]\n'
+            'shift 3\nexec "$@"\n',
+            encoding="utf-8",
+        )
+        systemctl = work / "systemctl"
+        systemctl.write_text(
+            "#!/bin/sh\nset -eu\n"
+            'case "$1" in\n'
+            "  show)\n"
+            '    [ "$5" != postfix@main.service ] && echo active || echo inactive;;\n'
+            "  reload)\n"
+            '    [ -s "$STATE_DIRECTORY/example.org/current/fullchain.pem" ]\n'
+            '    [ -s "$STATE_DIRECTORY/mail.example.org/current/fullchain.pem" ]\n'
+            '    printf "%s\\n" "$3" >> "$RELOAD_LOG"\n'
+            '    [ ! -e "$RELOAD_FAIL" ] || [ "$3" != dovecot.service ];;\n'
+            "  *) exit 2;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        for script in (self.script, runuser, systemctl):
+            script.chmod(0o755)
+        monkeypatch.setenv("PATH", str(work), prepend=":")
+        monkeypatch.setenv("STATE_DIRECTORY", str(self.state))
+        monkeypatch.setenv("RELOAD_LOG", str(self.log))
+        monkeypatch.setenv("RELOAD_FAIL", str(self.fail))
+
+    def issue(self, name: str, serial: int) -> None:
+        """Write a complete pair like the one dehydrated selects."""
+        directory = self.source / name
+        directory.mkdir(parents=True, exist_ok=True)
+        for name, contents in (("fullchain", "chain"), ("privkey", "key")):
+            target = directory / f"{name}-{serial}.pem"
+            target.write_text(f"{contents} {serial}", encoding="utf-8")
+            selected = directory / f"{name}.pem"
+            selected.unlink(missing_ok=True)
+            selected.symlink_to(target.name)
+
+    def publish(self, *, check: bool = True) -> CompletedProcess[str]:
+        """Run a publication and capture its exit status and output."""
+        return run(  # nosec B603
+            [str(self.script)], capture_output=True, text=True, check=check, timeout=5
+        )
+
+    @property
+    def reloads(self) -> list[str]:
+        """Return the services that received a reload attempt."""
+        return self.log.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.fixture
+def publisher(
+    tmp_path: Path, installed: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> Publisher:
+    """Use the same publisher that Pyinfra installs."""
+    return Publisher(tmp_path, installed, monkeypatch)
+
+
+def test_publish_only_changed_certificates_and_reload_only_subscribers(
+    publisher: Publisher,
+) -> None:
+    """Select both files before reload and notify each active subscriber once."""
+    publisher.publish()
+    assert not publisher.log.exists()
+    for name in (_WEB, _MAIL, _UNUSED):
+        publisher.issue(name, 1)
+    publisher.publish()
+    assert publisher.reloads == [_DOVECOT, _NGINX]
+    assert not (publisher.state / _UNUSED).exists()
+
+    current = publisher.state / _WEB / "current"
+    first = current.readlink()
+    for file in ("fullchain.pem", "privkey.pem"):
+        assert (current / file).stat().st_mode & 0o777 == 0o640
+    assert current.stat().st_mode & 0o777 == 0o750
+    publisher.publish()
+    assert current.readlink() == first
+    assert publisher.reloads == [_DOVECOT, _NGINX]
+
+    publisher.issue(_MAIL, 2)
+    publisher.publish()
+    assert publisher.reloads == [_DOVECOT, _NGINX, _NGINX]
+    assert current.readlink() == first
+    assert (publisher.state / _MAIL / "current" / "privkey.pem").read_text() == "key 2"
+
+    publisher.issue(_WEB, 2)
+    (publisher.source / _WEB / "privkey.pem").unlink()
+    publisher.publish()
+    assert current.readlink() == first
+    assert publisher.reloads == [_DOVECOT, _NGINX, _NGINX]
+    publisher.issue(_WEB, 2)
+    publisher.publish()
+    assert current.readlink() != first
+    assert (current / "fullchain.pem").read_text() == "chain 2"
+    assert (current / "privkey.pem").read_text() == "key 2"
+    assert publisher.reloads[-2:] == [_DOVECOT, _NGINX]
+
+
+def test_failed_reload_is_retried_without_republishing(publisher: Publisher) -> None:
+    """Keep failed notifications but do not repeat successful reloads."""
+    publisher.issue(_WEB, 1)
+    publisher.issue(_MAIL, 1)
+    publisher.fail.touch()
+    assert publisher.publish(check=False).returncode == 1
+    current = publisher.state / _WEB / "current"
+    first = current.readlink()
+    assert publisher.reloads == [_DOVECOT, _NGINX]
+
+    publisher.fail.unlink()
+    publisher.publish()
+    publisher.publish()
+    assert publisher.reloads == [_DOVECOT, _NGINX, _DOVECOT]
+    assert current.readlink() == first

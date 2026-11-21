@@ -1,0 +1,168 @@
+"""Collect certificates and the systemd services that use them on one host."""
+
+import re
+from dataclasses import dataclass
+from gettext import gettext as _
+from shlex import join
+
+from ..deploys import letsencrypt
+from ..operations.files import ensure_directory, write_files, write_template
+from ..operations.systemd import reload_if_changed
+from ..util import ManagedFile
+from ._base import DeployContext
+
+_STATE = "/var/lib/mdinfra-certificates"
+_LIBEXEC = "/usr/local/libexec/mdinfra-certificates"
+_SYSTEMD = "/etc/systemd/system"
+_DROP_IN = f"{_SYSTEMD}/acmecert.service.d"
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_DOMAIN = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
+_GROUP = re.compile(r"[a-zA-Z_][a-zA-Z0-9_-]*")
+_UNIT = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.:-]*(?:@[a-zA-Z0-9_.:-]+)?\.service")
+
+
+@dataclass(frozen=True, slots=True)
+class Certificate:
+    """Paths to a certificate chain and private key on the target host."""
+
+    fullchain: str
+    private_key: str
+
+
+class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
+    """Issue certificates with dehydrated and notify subscribed services."""
+
+    _name = "certificates"
+
+    def __init__(
+        self,
+        *,
+        server: str,
+        zone: str,
+        tsig_key: str,
+        hash_algo: str = "hmac-sha512",
+        immediate: bool = True,
+    ) -> None:
+        """Set the renewal configuration for this host.
+
+        Args:
+            server: DNS update server, optionally followed by a space and port.
+            zone: DNS update zone and TSIG key name.
+            tsig_key: Base64-encoded secret for signing DNS updates.
+            hash_algo: Hash algorithm for signing DNS updates.
+            immediate: Queue renewal in the background as part of the deploy.
+        """
+        super().__init__()
+        self._server = server
+        self._zone = zone
+        self._tsig_key = tsig_key
+        self._hash_algo = hash_algo
+        self._immediate = immediate
+        self._subscribers: dict[str, set[str]] = {}
+
+    def issue(self, name: str, *alt_names: str, group: str = "root") -> None:
+        """Declare one certificate and who can read its published files.
+
+        Args:
+            name: Lowercase primary DNS name without a wildcard.
+            *alt_names: Additional DNS names, which can start with ``*.``.
+            group: Existing group allowed to read the files. Defaults to root.
+
+        Raises:
+            RuntimeError: If the context is not open on the current host.
+            ValueError: If the declaration is invalid or conflicts with another.
+        """
+        self._require_open()
+        for domain in (name, *(alt.removeprefix("*.") for alt in alt_names)):
+            if not _DOMAIN.fullmatch(domain):
+                raise ValueError(
+                    _("Invalid DNS name: {domain!r}").format(domain=domain)
+                )
+        if not _GROUP.fullmatch(group):
+            raise ValueError(_("Invalid group name: {group!r}").format(group=group))
+        self._register(name, (alt_names, group))
+
+    def use(self, name: str, *, service: str) -> Certificate:
+        """Subscribe a systemd service and return the paths for its configuration.
+
+        Args:
+            name: Primary name of a certificate declared with ``issue``.
+            service: Literal systemd service unit, including ``.service``.
+
+        Returns:
+            The chain and key paths on the target host. The files first appear
+            after successful issuance and publication.
+
+        Raises:
+            RuntimeError: If the context is not open on the current host.
+            ValueError: If the certificate is undeclared or the unit name is invalid.
+        """
+        self._require_open()
+        if name not in self._fragments:
+            raise ValueError(
+                _("Declare the certificate for {name!r} first").format(name=name)
+            )
+        if not _UNIT.fullmatch(service):
+            raise ValueError(
+                _("Invalid systemd service unit: {unit!r}").format(unit=service)
+            )
+        self._subscribers.setdefault(name, set()).add(service)
+        path = f"{_STATE}/{name}/current"
+        return Certificate(f"{path}/fullchain.pem", f"{path}/privkey.pem")
+
+    def _finalise(self) -> None:
+        ensure_directory(_LIBEXEC)
+        ensure_directory(_DROP_IN)
+
+        def publisher_files() -> tuple[ManagedFile, ...]:
+            certificates = [
+                join((name, self._fragments[name][1], *sorted(units)))
+                for name, units in sorted(self._subscribers.items())
+            ]
+            services = {unit for units in self._subscribers.values() for unit in units}
+            return (
+                ManagedFile(
+                    f"{_LIBEXEC}/publish",
+                    "letsencrypt/publish.j2",
+                    {"certificates": certificates, "units": join(sorted(services))},
+                    "0755",
+                    "root",
+                    "root",
+                ),
+            )
+
+        write_files(
+            managed_files=publisher_files,
+            trim=True,
+            name=_("Install the certificate publisher and its subscriptions"),
+            _sudo=True,
+        )
+        publisher, hook = (
+            write_template(
+                ManagedFile(
+                    path, f"letsencrypt/{template}.j2", {}, "0644", "root", "root"
+                ),
+                sudo=True,
+            )
+            for path, template in (
+                (f"{_SYSTEMD}/acmecert-publish.service", "acmecert-publish.service"),
+                (
+                    f"{_DROP_IN}/50-publish-certificates.conf",
+                    "publish-certificates.conf",
+                ),
+            )
+        )
+        reload_if_changed(
+            publisher, hook, name=_("Load the certificate publisher units")
+        )
+        letsencrypt.ensure(
+            server=self._server,
+            zone=self._zone,
+            tsig_key=self._tsig_key,
+            hash_algo=self._hash_algo,
+            domains=[
+                [name, *alternatives]
+                for name, (alternatives, _) in self._fragments.items()
+            ],
+            immediate=self._immediate,
+        )
