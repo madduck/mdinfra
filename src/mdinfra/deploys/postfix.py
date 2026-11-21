@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 _SERVICE = "postfix.service"
 _CONFIG = "/etc/postfix"
 _RELAY_MAP = f"{_CONFIG}/relay_ccerts.hash"
+_ROOT_MAP = f"{_CONFIG}/root-rewrite"
 _RELAY_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 
 
@@ -100,13 +101,26 @@ def _apply_changes(*writes: OperationMeta, restart: bool = False) -> None:
 
 
 @deploy(name="postfix-client")
-def client(*, settings: SubmissionClient, certificates: Certificates) -> None:
+def client(
+    *,
+    settings: SubmissionClient,
+    certificates: Certificates,
+    root_recipient: str | None = None,
+) -> None:
     """Configure a loopback-only Postfix client for authenticated Submission.
 
     Args:
         settings: Outbound relay and primary name of the managed certificate.
         certificates: Open context in which the client certificate is declared.
+        root_recipient: Address to use in place of root in mail addresses.
+
+    Raises:
+        ValueError: If the root recipient is empty or contains whitespace.
     """
+    if root_recipient is not None and (
+        not root_recipient or any(character.isspace() for character in root_recipient)
+    ):
+        raise ValueError(_("The root recipient must be a single mailbox address"))
     tls = certificates.use(settings.certificate, service=_SERVICE)
     previous = host.get_fact(
         Command,
@@ -117,19 +131,33 @@ def client(*, settings: SubmissionClient, certificates: Certificates) -> None:
     _install()
 
     def configuration() -> tuple[ManagedFile, ...]:
+        main = ManagedFile(
+            f"{_CONFIG}/main.cf",
+            "postfix/client.main.cf.j2",
+            {
+                "hostname": host.get_fact(Hostname, fqdn=True, _sudo=False),
+                "relay": settings.relay,
+                "tls": tls,
+                "canonical_map": f"texthash:{_ROOT_MAP}"
+                if root_recipient is not None
+                else None,
+            },
+            "0644",
+            "root",
+            "root",
+        )
+        if root_recipient is None:
+            return (main,)
         return (
             ManagedFile(
-                f"{_CONFIG}/main.cf",
-                "postfix/client.main.cf.j2",
-                {
-                    "hostname": host.get_fact(Hostname, fqdn=True, _sudo=False),
-                    "relay": settings.relay,
-                    "tls": tls,
-                },
+                _ROOT_MAP,
+                "postfix/root-rewrite.j2",
+                {"recipient": root_recipient},
                 "0644",
                 "root",
                 "root",
             ),
+            main,
         )
 
     config = write_files(
@@ -137,6 +165,13 @@ def client(*, settings: SubmissionClient, certificates: Certificates) -> None:
         managed_files=configuration,
         _sudo=True,
     )
+    if root_recipient is None:
+        files.file(
+            name=_("Remove the Postfix root rewrite map"),
+            path=_ROOT_MAP,
+            present=False,
+            _sudo=True,
+        )
     # Postfix needs a stop and start to change its listening addresses.
     _apply_changes(config, restart=previous != "loopback-only")
     _enable()

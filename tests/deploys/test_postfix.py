@@ -137,6 +137,7 @@ def test_relay_validates_the_postfix_endpoint(
 
 
 _MAP = "/etc/postfix/relay_ccerts.hash"
+_ROOT_MAP = "/etc/postfix/root-rewrite"
 _RELAY_NODE = f"@fake/{_RELAY}"
 _CLIENTS = [f"@fake/{name}.example.org" for name in ("build", "batch", "other", "alt")]
 
@@ -422,3 +423,53 @@ def test_aliases_compile_only_when_needed(
     assert bool(reloads) == needs_build
     if reloads:
         assert commands.index("umask 022; newaliases") < commands.index(reloads[0])
+
+
+@pytest.mark.parametrize("recipient", [None, "ops@example.org", "", "bad\naddress"])
+def test_client_can_rewrite_root_mail(
+    state: State,
+    host: Host,
+    uploaded: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    recipient: str | None,
+) -> None:
+    """Manage the root rewrite only when a mailbox address is supplied."""
+    connector = cast(FakeConnector, host.connector)
+    monkeypatch.setitem(
+        connector.data["fake_responses"],
+        _fact_command(File, _ROOT_MAP),
+        "user=root group=root mode=-rw-r--r-- "
+        f"atime=1 mtime=1 ctime=1 size=8 '{_ROOT_MAP}'",
+    )
+
+    def configure() -> None:
+        with Certificates(
+            server="dns.example.org",
+            zone="validation.example.org",
+            tsig_key="dGVzdA==",
+            immediate=False,
+        ) as certs:
+            certs.issue(_CERT)
+            postfix.client(
+                settings=postfix.SubmissionClient(postfix.Relay(_RELAY), _CERT),
+                certificates=certs,
+                root_recipient=recipient,
+            )
+
+    if recipient in {"", "bad\naddress"}:
+        with pytest.raises(ValueError, match="single mailbox"):
+            add_deploy(state, configure)
+    else:
+        add_deploy(state, configure)
+        run_ops(state)
+        commands = connector.executed_commands
+        if recipient is None:
+            assert any(
+                command.startswith("rm ") and _ROOT_MAP in command
+                for command in commands
+            )
+            assert "canonical_maps" not in uploaded[_MAIN]
+        else:
+            assert uploaded[_ROOT_MAP] == f"root {recipient}\n"
+            assert f"canonical_maps = texthash:{_ROOT_MAP}\n" in uploaded[_MAIN]
+            assert list(uploaded).index(_ROOT_MAP) < list(uploaded).index(_MAIN)

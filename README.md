@@ -273,6 +273,9 @@ port defaults to `587`. The deployment reloads Postfix after a configuration
 change. If the listening address setting changes, the deployment restarts
 Postfix instead. A certificate update only triggers a reload.
 
+To rewrite `root` in sender and recipient addresses, pass `root_recipient` with
+the replacement mailbox address. Omit it to leave those addresses alone.
+
 ### Postfix Submission server
 
 Call `mdinfra.deploys.postfix.server()` on hosts that run the server role. The

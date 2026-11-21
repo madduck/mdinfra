@@ -18,6 +18,9 @@ smtp_tls_loglevel = 1
 
 alias_maps = hash:/etc/aliases
 alias_database = hash:/etc/aliases
+{% if canonical_map -%}
+canonical_maps = {{ canonical_map }}
+{% endif -%}
 biff = no
 append_dot_mydomain = no
 allow_percent_hack = no
