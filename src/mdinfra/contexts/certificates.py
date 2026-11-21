@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from gettext import gettext as _
 from shlex import join
+from typing import Self
 
 from ..deploys import letsencrypt
 from ..operations.files import ensure_directory, write_files, write_template
@@ -27,6 +28,24 @@ class Certificate:
 
     fullchain: str
     private_key: str
+
+    @classmethod
+    def for_name(cls, name: str) -> Self:
+        """Locate published files without opening a context or subscribing a service.
+
+        Args:
+            name: Lowercase primary DNS name without a wildcard.
+
+        Returns:
+            The expected chain and key paths on the target host.
+
+        Raises:
+            ValueError: If the primary name is not a valid DNS name.
+        """
+        if not _DOMAIN.fullmatch(name):
+            raise ValueError(_("Invalid DNS name: {name!r}").format(name=name))
+        path = f"{_STATE}/{name}/current"
+        return cls(f"{path}/fullchain.pem", f"{path}/privkey.pem")
 
 
 class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
@@ -107,8 +126,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                 _("Invalid systemd service unit: {unit!r}").format(unit=service)
             )
         self._subscribers.setdefault(name, set()).add(service)
-        path = f"{_STATE}/{name}/current"
-        return Certificate(f"{path}/fullchain.pem", f"{path}/privkey.pem")
+        return Certificate.for_name(name)
 
     def _finalise(self) -> None:
         ensure_directory(_LIBEXEC)

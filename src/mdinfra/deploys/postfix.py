@@ -5,27 +5,40 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from gettext import gettext as _
+from hashlib import sha256
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyinfra.api.command import StringCommand
 from pyinfra.api.deploy import deploy
+from pyinfra.api.operation import operation
 from pyinfra.context import host
 from pyinfra.facts.apt import AptPackages
+from pyinfra.facts.files import File, Sha256File
 from pyinfra.facts.server import Command
 from pyinfra.operations import apt, systemd
 from pyinfra.operations import server as server_ops
 from pyinfra.operations.util import any_changed
+from pyinfra_collector.collector import FactCollector, fact_id
+from pyinfra_collector.store import FactStore
 
+from ..contexts.certificates import Certificate
 from ..facts.server import Hostname
+from ..facts.sslcert import SHA1PublicKeyFingerprint
 from ..operations.files import write_files
 from ..util import ManagedFile
 
 if TYPE_CHECKING:
+    from collections.abc import Generator, Mapping
+
+    from pyinfra.api.host import Host
     from pyinfra.api.operation import OperationMeta
 
     from ..contexts.certificates import Certificates
 
 _SERVICE = "postfix.service"
 _CONFIG = "/etc/postfix"
+_RELAY_MAP = f"{_CONFIG}/relay_ccerts.hash"
 _RELAY_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 
 
@@ -125,4 +138,119 @@ def client(*, settings: SubmissionClient, certificates: Certificates) -> None:
     )
     # Postfix needs a stop and start to change its listening addresses.
     _apply_changes(config, restart=previous != "loopback-only")
+    _enable()
+
+
+def _collect_pins(relay: Relay, clients: Mapping[str, SubmissionClient]) -> str:
+    selected = {
+        node: config.certificate
+        for node, config in clients.items()
+        if config.relay == relay
+    }
+    by_certificate: dict[str, set[str]] = {}
+    for node, certificate in selected.items():
+        by_certificate.setdefault(certificate, set()).add(node)
+
+    with FactStore(Path(":memory:")) as store:
+        collector = FactCollector(store)
+        for name, nodes in by_certificate.items():
+
+            def include(node: Host, _fact: object, names: set[str] = nodes) -> bool:
+                return node.name in names
+
+            # The collector deduplicates by fact and arguments, not predicate.
+            collector.collect(
+                SHA1PublicKeyFingerprint,
+                path=Certificate.for_name(name).fullchain,
+                include=include,
+                _sudo=True,
+            )
+        collector.run()
+        pins = {
+            node: pin
+            for node, pin in store.latest_for(fact_id(SHA1PublicKeyFingerprint)).items()
+            if isinstance(pin, str)
+        }
+
+    missing = sorted(selected.keys() - pins.keys())
+    if missing:
+        raise RuntimeError(
+            _("Missing Submission fingerprints: {nodes}").format(
+                nodes=", ".join(missing)
+            )
+        )
+    return "".join(
+        f"{bytes.fromhex(pins[node]).hex(':').upper()} {node}\n"
+        for node in sorted(selected)
+    )
+
+
+@operation(is_idempotent=True)
+def _write_relay_map(table: str) -> Generator[StringCommand]:
+    """Compile the allowlist before replacing the live map and its source."""
+    database = f"{_RELAY_MAP}.db"
+    if host.get_fact(Sha256File, path=_RELAY_MAP) == sha256(
+        table.encode()
+    ).hexdigest() and host.get_fact(File, path=database):
+        return
+    yield StringCommand(
+        f"""set -eu
+stage=$(mktemp -d {_CONFIG}/.relay-ccerts.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+source="$stage/relay_ccerts.hash"
+cat > "$source"
+postmap "hash:$source"
+chmod 0644 -- "$source" "$source.db"
+mv -fT -- "$source" {_RELAY_MAP}
+mv -fT -- "$source.db" {database}""",
+        _stdin=table,
+    )
+
+
+@deploy(name="postfix-server")
+def server(
+    *,
+    relay: Relay | None = None,
+    clients: Mapping[str, SubmissionClient] | None = None,
+    certificates: Certificates | None = None,
+    certificate: str | None = None,
+) -> None:
+    """Install Postfix and manage an optional Submission client allowlist.
+
+    The site owns all server configuration. If it uses the allowlist, point
+    ``relay_clientcerts`` at ``hash:$config_directory/relay_ccerts.hash`` and
+    set ``smtpd_tls_fingerprint_digest`` to ``sha1``.
+
+    Args:
+        relay: Endpoint clients use to reach this server. Required with clients.
+        clients: Client settings keyed by inventory host. Only settings that
+            name this relay contribute. Omit to leave the map unmanaged. An
+            empty mapping publishes an empty map.
+        certificates: Open context for the server certificate, if supplied.
+        certificate: Primary name of the certificate used by the server.
+
+    Raises:
+        RuntimeError: If a selected client does not supply a usable fingerprint.
+        ValueError: If collection or certificate subscription lacks required input.
+    """
+    table = None
+    if clients is not None:
+        if relay is None:
+            raise ValueError(
+                _("Specify the relay endpoint to collect Submission clients")
+            )
+        table = _collect_pins(relay, clients)
+    if certificate is not None:
+        if certificates is None:
+            raise ValueError(
+                _("Pass an open Certificates context for the Postfix certificate")
+            )
+        certificates.use(certificate, service=_SERVICE)
+
+    _install()
+    if table is not None:
+        written = _write_relay_map(
+            table=table, name=_("Build the Submission client map"), _sudo=True
+        )
+        _apply_changes(written)
     _enable()

@@ -22,7 +22,9 @@ from mdinfra.facts.sslcert import (
     FileCertificate,
     Fingerprint,
     MD5Fingerprint,
+    PublicKeyFingerprint,
     SHA1Fingerprint,
+    SHA1PublicKeyFingerprint,
     SHA256Fingerprint,
     SHA512Fingerprint,
     default_cert_path,
@@ -45,17 +47,21 @@ READ_CERT = (
 )
 
 
-def make_certificate(common_name: str) -> tuple[str, str]:
+def make_certificate(
+    common_name: str, *, key: rsa.RSAPrivateKey | None = None
+) -> tuple[str, str]:
     """Build a self-signed certificate.
 
     Args:
         common_name: The subject common name to put into the certificate.
+        key: Key to use. Generate one if omitted.
 
     Returns:
         The certificate in PEM form and its SHA-256 fingerprint as lowercase
         hex digits.
     """
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    if key is None:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
     certificate = (
@@ -234,6 +240,35 @@ def test_parse_fingerprint_uses_the_given_hash(
         fingerprint_with(pem, hashes.SHA512())
     )
     assert parse_fingerprint(pem.splitlines()) == sha256
+
+
+@pytest.mark.parametrize(
+    ("fact", "algorithm"),
+    [
+        (PublicKeyFingerprint, hashes.SHA256()),
+        (SHA1PublicKeyFingerprint, hashes.SHA1()),  # nosec B303
+    ],
+)
+def test_public_key_fingerprint_survives_reissue(
+    fact: type[PublicKeyFingerprint], algorithm: hashes.HashAlgorithm
+) -> None:
+    """Hash the encoded public key of the first certificate, not the certificate."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    first, first_digest = make_certificate("client.example.org", key=key)
+    second, second_digest = make_certificate("client.example.org", key=key)
+    issuer, _ = make_certificate("issuer.example.org")
+    digest = hashes.Hash(algorithm)
+    digest.update(
+        key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    )
+    expected = digest.finalize().hex()
+    assert first_digest != second_digest
+    assert fact().process_data((first + issuer).splitlines()) == expected
+    assert fact().process_data(second.splitlines()) == expected
+    assert fact().process_data(None) is None
+    assert fact().process_data(["not a certificate"]) is None
 
 
 def test_parse_fingerprint_defaults_to_sha256() -> None:

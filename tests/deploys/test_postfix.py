@@ -1,18 +1,31 @@
 """Test Postfix roles against a fake Debian host."""
 
+from collections.abc import Callable
+from hashlib import sha256
 from io import IOBase
+from pathlib import Path
+from subprocess import run  # nosec B404
 from typing import Any, cast
 
 import pytest
+from pyinfra.api.command import StringCommand
+from pyinfra.api.config import Config
+from pyinfra.api.connect import connect_all
 from pyinfra.api.deploy import add_deploy
 from pyinfra.api.host import Host
+from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
+from pyinfra.connectors.util import CommandOutput
+from pyinfra.context import host as current_host
 from pyinfra.facts.apt import AptPackages
+from pyinfra.facts.files import File, FileContents, Sha256File
 
-from mdinfra.contexts.certificates import Certificates
+from mdinfra.contexts.certificates import Certificate, Certificates
 from mdinfra.deploys import postfix
+from mdinfra.facts.sslcert import SHA1PublicKeyFingerprint
+from tests.facts.test_sslcert import make_certificate
 
 _MAIN = "/etc/postfix/main.cf"
 _MASTER = "/etc/postfix/master.cf"
@@ -120,3 +133,241 @@ def test_relay_validates_the_postfix_endpoint(
     """Reject values that cannot describe a single relay endpoint."""
     with pytest.raises(ValueError, match=message):
         postfix.Relay(name, port)
+
+
+_MAP = "/etc/postfix/relay_ccerts.hash"
+_RELAY_NODE = f"@fake/{_RELAY}"
+_CLIENTS = [f"@fake/{name}.example.org" for name in ("build", "batch", "other", "alt")]
+
+
+def _fact_command(fact: type[FileContents | File | Sha256File], path: str) -> str:
+    command: Callable[[str], StringCommand] = fact().command
+    return str(command(path))
+
+
+@pytest.fixture
+def fleet() -> tuple[State, dict[str, postfix.SubmissionClient], dict[str, str]]:
+    """Provide two target clients and clients with a different name or port."""
+    relay = postfix.Relay(_RELAY)
+    settings = {
+        _CLIENTS[0]: postfix.SubmissionClient(relay, _CERT),
+        _CLIENTS[1]: postfix.SubmissionClient(relay, _CERT),
+        _CLIENTS[2]: postfix.SubmissionClient(
+            postfix.Relay("other.example.org"), _CERT
+        ),
+        _CLIENTS[3]: postfix.SubmissionClient(postfix.Relay(_RELAY, 1587), _CERT),
+    }
+    path = Certificate.for_name(_CERT).fullchain
+    hosts: list[tuple[str, dict[str, Any]]] = [(_RELAY_NODE, {})]
+    pins: dict[str, str] = {}
+    for name in _CLIENTS:
+        pem, _ = make_certificate(_CERT)
+        pin = SHA1PublicKeyFingerprint().process_data(pem.splitlines())
+        assert pin is not None
+        pins[name] = bytes.fromhex(pin).hex(":").upper()
+        hosts.append(
+            (name, {"fake_responses": {_fact_command(FileContents, path): pem}})
+        )
+    inventory = Inventory(  # type: ignore[no-untyped-call]
+        (hosts, {"fake_delay": 0, "fake_delay_jitter": 0})
+    )
+    state = State(inventory, Config())  # type: ignore[no-untyped-call]
+    connect_all(state)
+    return state, settings, pins
+
+
+def _connector(state: State, name: str = _RELAY_NODE) -> FakeConnector:
+    return cast(FakeConnector, state.inventory.get_host(name).connector)
+
+
+@pytest.fixture
+def compiled(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Capture the command and input that build the relay map."""
+    staged: list[tuple[str, str]] = []
+    original = FakeConnector.run_shell_command
+
+    def command(
+        connector: FakeConnector, command: Any, **kwargs: Any
+    ) -> tuple[bool, CommandOutput]:
+        if 'postmap "hash:' in str(command):
+            assert kwargs["_sudo"]
+            staged.append((str(command), kwargs["_stdin"]))
+        return original(connector, command, **kwargs)
+
+    monkeypatch.setattr(FakeConnector, "run_shell_command", command)
+    return staged
+
+
+@pytest.mark.parametrize("existing", ["missing", "matching", "uncompiled", "empty"])
+def test_server_collects_only_the_clients_for_its_endpoint(
+    fleet: tuple[State, dict[str, postfix.SubmissionClient], dict[str, str]],
+    uploaded: dict[str, str],
+    compiled: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    existing: str,
+) -> None:
+    """Publish an authoritative pin map without writing site configuration."""
+    state, clients, pins = fleet
+    if existing == "empty":
+        del clients[_CLIENTS[0]]
+        del clients[_CLIENTS[1]]
+    entries = "".join(
+        f"{pins[name]} {name}\n" for name in sorted(clients.keys() & set(_CLIENTS[:2]))
+    )
+    connector = _connector(state)
+    responses = connector.data["fake_responses"]
+    if existing in {"matching", "uncompiled"}:
+        monkeypatch.setitem(
+            responses,
+            _fact_command(Sha256File, _MAP),
+            f"{sha256(entries.encode()).hexdigest()}  -",
+        )
+    if existing == "matching":
+        monkeypatch.setitem(
+            responses,
+            _fact_command(File, _MAP + ".db"),
+            "user=root group=root mode=-rw-r--r-- "
+            f"atime=1 mtime=1 ctime=1 size=8 '{_MAP}.db'",
+        )
+
+    def configure() -> None:
+        if current_host.name == _RELAY_NODE:
+            postfix.server(relay=postfix.Relay(_RELAY), clients=clients)
+
+    add_deploy(state, configure)
+    run_ops(state)
+    read_certificate = _fact_command(
+        FileContents, Certificate.for_name(_CERT).fullchain
+    )
+    for selected in _CLIENTS[:2]:
+        assert (read_certificate in _connector(state, selected).executed_commands) == (
+            existing != "empty"
+        )
+    for excluded in _CLIENTS[2:]:
+        assert read_certificate not in _connector(state, excluded).executed_commands
+    assert not uploaded
+    assert "systemctl enable postfix.service" in connector.executed_commands
+    assert (existing != "matching") == bool(compiled)
+    if compiled:
+        assert compiled[0][1] == entries
+    assert any(
+        "systemctl reload postfix.service" in c for c in connector.executed_commands
+    ) == (existing != "matching")
+
+
+def test_missing_client_aborts_before_map_publication(
+    fleet: tuple[State, dict[str, postfix.SubmissionClient], dict[str, str]],
+    compiled: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Do not replace the live allowlist with an incomplete snapshot."""
+    state, clients, _ = fleet
+    monkeypatch.delitem(
+        _connector(state, _CLIENTS[0]).data["fake_responses"],
+        _fact_command(FileContents, Certificate.for_name(_CERT).fullchain),
+    )
+
+    def configure() -> None:
+        if current_host.name == _RELAY_NODE:
+            postfix.server(relay=postfix.Relay(_RELAY), clients=clients)
+
+    with pytest.raises(RuntimeError, match="build.example.org"):
+        add_deploy(state, configure)
+    assert compiled == []
+
+
+def test_server_can_subscribe_its_tls_without_taking_over_the_map(
+    state: State, uploaded: dict[str, str], compiled: list[tuple[str, str]]
+) -> None:
+    """Subscribe the site-managed service without touching its mail configuration."""
+
+    def configure() -> None:
+        with Certificates(
+            server="dns.example.org",
+            zone="validation.example.org",
+            tsig_key="dGVzdA==",
+            immediate=False,
+        ) as certs:
+            certs.issue(_RELAY)
+            postfix.server(certificates=certs, certificate=_RELAY)
+
+    add_deploy(state, configure)
+    run_ops(state)
+    assert f"publish {_RELAY} root postfix.service\n" in uploaded[_PUBLISHER]
+    assert _MAIN not in uploaded
+    assert _MASTER not in uploaded
+    assert compiled == []
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ({"clients": {}}, "relay endpoint"),
+        ({"certificate": _RELAY}, "Certificates context"),
+    ],
+)
+def test_server_requires_the_inputs_for_optional_features(
+    state: State, args: dict[str, Any], message: str
+) -> None:
+    """Do not select clients or publish TLS without explicit inputs."""
+
+    def configure() -> None:
+        postfix.server(**args)
+
+    with pytest.raises(ValueError, match=message):
+        add_deploy(state, configure)
+
+
+def test_lookup_rejects_a_name_outside_managed_certificate_state() -> None:
+    """Do not derive paths from an invalid primary name."""
+    with pytest.raises(ValueError, match="DNS name"):
+        Certificate.for_name("../escape")
+
+
+def test_failed_compilation_preserves_the_live_map(
+    fleet: tuple[State, dict[str, postfix.SubmissionClient], dict[str, str]],
+    compiled: list[tuple[str, str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compile in isolation before replacing the text or the database."""
+    state, clients, _ = fleet
+
+    def configure() -> None:
+        if current_host.name == _RELAY_NODE:
+            postfix.server(relay=postfix.Relay(_RELAY), clients=clients)
+
+    add_deploy(state, configure)
+    run_ops(state)
+    script, entries = compiled[0]
+    script = script.replace("/etc/postfix", str(tmp_path))
+    source = tmp_path / Path(_MAP).name
+    database = source.with_suffix(".hash.db")
+    source.write_text("previous entries", encoding="utf-8")
+    database.write_text("previous database", encoding="utf-8")
+    postmap = tmp_path / "postmap"
+    postmap.write_text(
+        '#!/bin/sh\nset -eu\n[ "$#" -eq 1 ]\nfile="${1#hash:}"\n'
+        'cat -- "$file" > "$file.db"\n[ ! -f "$FAIL_POSTMAP" ]\n',
+        encoding="utf-8",
+    )
+    postmap.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    failure = tmp_path / "fail"
+    monkeypatch.setenv("FAIL_POSTMAP", str(failure))
+    failure.touch()
+    assert (
+        run(  # nosec B603
+            ["/bin/sh", "-c", script], input=entries, text=True, check=False, timeout=5
+        ).returncode
+        != 0
+    )
+    assert source.read_text(encoding="utf-8") == "previous entries"
+    assert database.read_text(encoding="utf-8") == "previous database"
+    failure.unlink()
+    run(  # nosec B603
+        ["/bin/sh", "-c", script], input=entries, text=True, check=True, timeout=5
+    )
+    assert source.read_text(encoding="utf-8") == entries
+    assert database.read_text(encoding="utf-8") == entries
+    assert sorted(tmp_path.glob(".relay-ccerts.*")) == []

@@ -6,7 +6,7 @@ import re
 from typing import TYPE_CHECKING
 
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from pyinfra.api.facts import FactBase, ShortFactBase
 from pyinfra.context import host
 from pyinfra.facts.files import FileContents
@@ -21,10 +21,12 @@ __all__ = [
     "DEFAULT_HASH",
     "MD5Fingerprint",
     "SHA1Fingerprint",
+    "SHA1PublicKeyFingerprint",
     "SHA256Fingerprint",
     "SHA512Fingerprint",
     "FileCertificate",
     "Fingerprint",
+    "PublicKeyFingerprint",
     "default_cert_path",
     "fingerprint_fact",
     "hashes",
@@ -190,6 +192,38 @@ class Fingerprint(ShortFactBase[str | None]):
             The fingerprint, or ``None``.
         """
         return parse_fingerprint(data, self.hash_algorithm)
+
+
+class PublicKeyFingerprint(Fingerprint):
+    """Hash the first certificate's public key instead of the whole certificate.
+
+    Hash the DER encoding of SubjectPublicKeyInfo. The result stays the same
+    across certificate renewals that keep the key. The default is SHA-256.
+    """
+
+    def process_data(self, data: list[str] | None) -> str | None:
+        """Return the key fingerprint as lowercase hex, or None without a certificate.
+
+        Args:
+            data: Lines from the certificate file, or None if it is missing.
+        """
+        block = _pem_certificate(data or ())
+        if block is None:
+            return None
+        certificate = x509.load_pem_x509_certificate(block)
+        der = certificate.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        digest = hashes.Hash(self.hash_algorithm)
+        digest.update(der)
+        return digest.finalize().hex()
+
+
+class SHA1PublicKeyFingerprint(PublicKeyFingerprint):
+    """Match a peer configured to use SHA-1 public-key pins."""
+
+    # The peer chooses the digest for identifying known keys, not signing them.
+    hash_algorithm = hashes.SHA1()  # nosec B303
 
 
 def _hash_name(hash_algorithm: hashes.HashAlgorithm) -> str:

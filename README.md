@@ -76,6 +76,11 @@ The fact returns `None` when the file is missing or holds no certificate. The
 file is read through pyinfra's `FileContents` fact, so the result is cached per
 path.
 
+Use `PublicKeyFingerprint` to hash the first certificate’s public key rather
+than the certificate itself. The result stays the same when a renewal keeps the
+key. Use `SHA1PublicKeyFingerprint` if a peer expects SHA-1 pins. Both facts
+return hexadecimal digits without colons.
+
 ## Systemd operations
 
 The `mdinfra.operations.systemd` module provides `mask` and `unmask` operations.
@@ -191,11 +196,12 @@ with Certificates(
 ```
 
 Use the primary name from `issue()` to subscribe another service to the same
-certificate. Pass the full systemd unit name to `use()`. For an additional name
-on a certificate, you can use a wildcard such as `*.example.org`. By default,
-the published key belongs to `root` and the `root` group. For a service that
-runs without root, pass its existing group as `group` to `issue()`. All
-subscribers to that certificate use the same key and chain.
+certificate. Pass the full systemd unit name to `use()`. To get the same paths
+without a subscription, call `Certificate.for_name()` with the primary name. For
+an additional name on a certificate, you can use a wildcard such as
+`*.example.org`. By default, the published key belongs to `root` and the `root`
+group. For a service that runs without root, pass its existing group as `group`
+to `issue()`. All subscribers to that certificate use the same key and chain.
 
 When the context closes without an error, it installs dehydrated and `nsupdate`,
 a tool that updates DNS records. The `acmecert` account runs dehydrated. After
@@ -266,6 +272,46 @@ with Certificates(
 port defaults to `587`. The deployment reloads Postfix after a configuration
 change. If the listening address setting changes, the deployment restarts
 Postfix instead. A certificate update only triggers a reload.
+
+### Postfix Submission server
+
+Call `mdinfra.deploys.postfix.server()` on hosts that run the server role. The
+deploy installs and enables Postfix. Supply the server’s `main.cf` and
+`master.cf` separately. Postfix must see those files before it starts. If a
+server certificate comes from `Certificates`, pass that open context as
+`certificates` and the declared name as `certificate`. Renewal reloads Postfix.
+
+Pass the same `SubmissionClient` settings to the client and server deploys. On
+the server, pass those settings in a dictionary keyed by inventory hostname. The
+server collects a client’s public-key fingerprint only if the client’s relay
+name and port match those of the server.
+
+```python
+from mdinfra.deploys import postfix
+
+relay = postfix.Relay("submission.example.org")
+clients = {
+    "build.example.org": postfix.SubmissionClient(relay, "build.example.org"),
+    "batch.example.org": postfix.SubmissionClient(
+        postfix.Relay("other-submission.example.org"), "batch.example.org"
+    ),
+}
+
+postfix.server(relay=relay, clients=clients)
+```
+
+For the managed map, configure the Submission service to require TLS and ask for
+client certificates. Use `permit_tls_clientcerts` in the relay policy. Set
+`smtpd_tls_fingerprint_digest = sha1` and
+`relay_clientcerts = hash:$config_directory/relay_ccerts.hash` in the server
+configuration. The map contains the keys of clients that use this relay. Give
+each client its own key so you can remove its access independently.
+
+Run the server deploy with its clients in the active inventory. Wait for the
+clients to publish their certificates before the first run. If a required
+fingerprint is missing or map compilation fails, the live map stays in place. On
+success, Postfix reloads only if the deploy installs a new map. Omit `clients`
+to leave the map unmanaged. Pass an empty mapping to publish an empty map.
 
 ### Disable Puppet
 
