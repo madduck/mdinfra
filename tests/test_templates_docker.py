@@ -30,6 +30,44 @@ def test_docker_rules_only_delegate_bridge_traffic() -> None:
     )
 
 
+@pytest.mark.parametrize("load_status", [0, 27])
+def test_nftables_reload_queues_docker_recovery_after_success(
+    tmp_path: Path, load_status: int
+) -> None:
+    """A failed nftables load does not queue a daemon restart."""
+    nftables = template_env.get_template("nftables/nftables.service.j2").render()
+    drop_in = template_env.get_template("docker/sync-wanted.conf.j2").render(
+        full_flush=True
+    )
+    for name, body in (
+        ("policy", f"printf 'policy %s\\n' \"$*\" >> calls\nexit {load_status}\n"),
+        ("systemctl", "printf 'systemctl %s\\n' \"$*\" >> calls\n"),
+    ):
+        path = tmp_path / name
+        path.write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        path.chmod(0o755)
+
+    # systemd runs successive ExecReload commands only while they succeed.
+    commands = [
+        line.removeprefix("ExecReload=")
+        .replace("/usr/local/libexec/mdinfra-nftables-policy", "./policy")
+        .replace("/bin/systemctl", "./systemctl")
+        for line in (nftables + drop_in).splitlines()
+        if line.startswith("ExecReload=")
+    ]
+    reload = tmp_path / "reload"
+    reload.write_text("#!/bin/sh\nset -e\n" + "\n".join(commands), encoding="utf-8")
+    reload.chmod(0o755)
+
+    assert _run(reload).returncode == load_status
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert calls == ["policy load"] + (
+        ["systemctl --no-block reload-or-restart docker-nftables-recover.service"]
+        if load_status == 0
+        else []
+    )
+
+
 @pytest.fixture
 def sync_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Render the helper and configure Docker and nft command stubs."""

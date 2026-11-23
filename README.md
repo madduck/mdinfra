@@ -609,10 +609,6 @@ with Firewall() as firewall:
     docker.ensure(firewall=firewall)
 ```
 
-Keep `enforce_entire_ruleset` set to `False`. Docker manages its own rules for
-forwarding and address translation. A full ruleset flush deletes those rules.
-The deployment rejects that setting rather than restarting Docker.
-
 The integration queries the local Docker daemon for bridge networks. A bridge
 connects containers to the host network. The `docker-ifaces` set includes the
 default bridge and custom bridges, such as those that Compose creates. The host
@@ -622,9 +618,19 @@ forwarding rules can still drop that traffic.
 
 The `docker-nftables-sync.service` unit updates the set when Docker creates or
 removes a bridge network. It also restores the set after the deploy applies the
-firewall and after `nftables.service` reloads or restarts. If you load the rules
-directly with `nft -f`, run `systemctl reload docker-nftables-sync.service` to
-restore the set. Omit `firewall` to install only the packages.
+firewall and after `nftables.service` reloads or restarts.
+
+The default, `enforce_entire_ruleset=False`, preserves Docker’s rules. If you
+set `enforce_entire_ruleset=True`, nftables deletes Docker’s tables when it
+loads the policy. The `docker-nftables-recover.service` unit then restarts
+Docker if it is running. Docker rebuilds its tables and starts the bridge sync
+unit. The restart can interrupt running containers.
+
+If you load the rules directly with `nft -f`, run
+`systemctl reload docker-nftables-sync.service` to restore the set. If that load
+flushed the whole ruleset, run
+`systemctl restart docker-nftables-recover.service` instead. Omit `firewall` to
+install only the packages.
 
 ### libvirt daemon
 

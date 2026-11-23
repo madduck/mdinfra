@@ -15,6 +15,7 @@ from mdinfra.nftables import POLICY_TOOL
 
 RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
 _SYNC_UNIT = "docker-nftables-sync.service"
+_RECOVER_UNIT = "docker-nftables-recover.service"
 
 
 def test_installs_packages_without_firewall(state: State, host: Host) -> None:
@@ -28,13 +29,15 @@ def test_installs_packages_without_firewall(state: State, host: Host) -> None:
 
 
 @pytest.mark.parametrize("policy_applied", [True, False])
+@pytest.mark.parametrize("full_flush", [True, False])
 def test_firewall_integration(
     state: State,
     host: Host,
     monkeypatch: pytest.MonkeyPatch,
     policy_applied: bool,
+    full_flush: bool,
 ) -> None:
-    """Install Docker-owned integration and refresh it only after a policy load."""
+    """Recover Docker's tables only after a successful full flush."""
     uploaded: dict[str, str] = {}
     original = FakeConnector.put_file
     run = FakeConnector.run_shell_command
@@ -52,7 +55,9 @@ def test_firewall_integration(
         return success, output
 
     def deploy() -> None:
-        with Firewall({"table_name": "host_filter"}) as firewall:
+        with Firewall(
+            {"table_name": "host_filter", "enforce_entire_ruleset": full_flush}
+        ) as firewall:
             docker.ensure(firewall=firewall)
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
@@ -70,27 +75,41 @@ def test_firewall_integration(
     unit = uploaded[f"/etc/systemd/system/{_SYNC_UNIT}"]
     assert "After=docker.service nftables.service" in unit
     assert "PartOf=docker.service nftables.service" in unit
-    assert "ReloadPropagatedFrom=nftables.service" in unit
+    propagates_reload = "ReloadPropagatedFrom=nftables.service"
+    assert (propagates_reload in unit) is not full_flush
     assert "ExecReload=/usr/local/libexec/sync-docker-nftables" in unit
+    nft_drop_in = uploaded[
+        "/etc/systemd/system/nftables.service.d/docker-nftables-sync.conf"
+    ]
+    assert (f"Wants={_RECOVER_UNIT}" in nft_drop_in) is full_flush
+    assert ("Before=docker.service" in nft_drop_in) is full_flush
+    queue_recovery = (
+        f"ExecReload=/bin/systemctl --no-block reload-or-restart {_RECOVER_UNIT}"
+    )
+    assert (queue_recovery in nft_drop_in) is full_flush
+    docker_drop_in = uploaded[
+        "/etc/systemd/system/docker.service.d/docker-nftables-sync.conf"
+    ]
+    assert _RECOVER_UNIT not in docker_drop_in
+    recovery = uploaded[f"/etc/systemd/system/{_RECOVER_UNIT}"]
+    assert ("PartOf=nftables.service" in recovery) is full_flush
+    assert "Requisite=nftables.service\n" in recovery
+    assert "After=nftables.service\n" in recovery
+    assert "ExecStart=/bin/systemctl try-restart docker.service\n" in recovery
+    assert "ExecReload=/bin/systemctl try-restart docker.service\n" in recovery
     assert "docker" not in uploaded["/etc/systemd/system/nftables.service"]
     commands = cast(FakeConnector, host.connector).executed_commands
     assert "chmod 755 /usr/local/libexec/sync-docker-nftables" in commands
     assert commands.count("systemctl daemon-reload") == 2
     assert not any("systemctl restart docker.service" in cmd for cmd in commands)
     publication = commands.index(f"{POLICY_TOOL} publish")
+    selected = _RECOVER_UNIT if full_flush else _SYNC_UNIT
     starts = [
-        i for i, cmd in enumerate(commands) if f"systemctl start {_SYNC_UNIT}" in cmd
+        (i, cmd)
+        for i, cmd in enumerate(commands)
+        if cmd in {f"systemctl start {_SYNC_UNIT}", f"systemctl start {_RECOVER_UNIT}"}
     ]
-    assert len(starts) == int(policy_applied)
-    assert all(i > publication for i in starts)
-
-
-def test_rejects_full_ruleset_flush(state: State) -> None:
-    """Reject a policy that would erase Docker's own firewall rules."""
-
-    def deploy() -> None:
-        with Firewall({"enforce_entire_ruleset": True}) as firewall:
-            docker.ensure(firewall=firewall)
-
-    with pytest.raises(ValueError, match="enforce_entire_ruleset=False"):
-        add_deploy(state, deploy)
+    assert [cmd for _, cmd in starts] == (
+        [f"systemctl start {selected}"] if policy_applied else []
+    )
+    assert all(i > publication for i, _ in starts)

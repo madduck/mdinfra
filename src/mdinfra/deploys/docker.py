@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from ..contexts.firewall import Firewall
 
 _SYNC_UNIT = "docker-nftables-sync.service"
+_RECOVER_UNIT = "docker-nftables-recover.service"
 _UNIT_DIR = "/etc/systemd/system"
 
 
@@ -28,21 +29,22 @@ def ensure(firewall: Firewall | None = None) -> None:
 
     The host firewall accepts bridge input and delegates forwarding to Docker.
     The integration discovers bridge names from the local daemon and restores
-    the interface set after policy application, without restarting Docker.
+    the interface set after policy application. If nftables flushes the whole
+    ruleset, restart Docker when it is running so it recreates its own tables.
 
     Args:
         firewall: Open firewall context. If omitted, only install the packages.
-
-    Raises:
-        ValueError: If the firewall flushes tables that Docker owns.
     """
     if firewall is not None:
-        if firewall.enforce_entire_ruleset:
-            raise ValueError(_("Docker requires enforce_entire_ruleset=False"))
         firewall.register_fragment(
             "docker", template="docker/integrate-with-docker.nft.j2", priority=20
         )
-        firewall.after_apply("docker/sync", _sync_after_apply)
+        callback = (
+            _recover_after_apply
+            if firewall.enforce_entire_ruleset
+            else _sync_after_apply
+        )
+        firewall.after_apply("docker/sync", callback)
     apt.packages(
         name=_("Install Docker Engine and Compose"),
         packages=["docker-compose", "docker.io"],
@@ -53,8 +55,9 @@ def ensure(firewall: Firewall | None = None) -> None:
 
 
 def _install_firewall_integration(firewall: Firewall) -> None:
-    drop_in_dirs = [f"{_UNIT_DIR}/{unit}.service.d" for unit in ("docker", "nftables")]
-    for path in ("/usr/local/libexec", *drop_in_dirs):
+    docker_drop_in = f"{_UNIT_DIR}/docker.service.d"
+    nftables_drop_in = f"{_UNIT_DIR}/nftables.service.d"
+    for path in ("/usr/local/libexec", docker_drop_in, nftables_drop_in):
         ensure_directory(path)
     write_template(
         ManagedFile(
@@ -67,29 +70,34 @@ def _install_firewall_integration(firewall: Firewall) -> None:
         ),
         sudo=True,
     )
-    units = [
-        ManagedFile(
-            f"{_UNIT_DIR}/{_SYNC_UNIT}",
-            "docker/docker-nftables-sync.service.j2",
-            {},
-            "0644",
-            "root",
-            "root",
+    full_flush = firewall.enforce_entire_ruleset
+    units = (
+        (f"{_UNIT_DIR}/{_SYNC_UNIT}", f"{_SYNC_UNIT}.j2", full_flush),
+        (f"{_UNIT_DIR}/{_RECOVER_UNIT}", f"{_RECOVER_UNIT}.j2", full_flush),
+        (f"{docker_drop_in}/docker-nftables-sync.conf", "sync-wanted.conf.j2", False),
+        (
+            f"{nftables_drop_in}/docker-nftables-sync.conf",
+            "sync-wanted.conf.j2",
+            full_flush,
         ),
-        *(
+    )
+    writes = (
+        write_template(
             ManagedFile(
-                f"{path}/docker-nftables-sync.conf",
-                "docker/sync-wanted.conf.j2",
-                {},
+                path,
+                f"docker/{template}",
+                {"full_flush": flush},
                 "0644",
                 "root",
                 "root",
-            )
-            for path in drop_in_dirs
-        ),
-    ]
+            ),
+            sudo=True,
+            trim=True,
+        )
+        for path, template, flush in units
+    )
     reload_if_changed(
-        *(write_template(unit, sudo=True) for unit in units),
+        *writes,
         name=_("Load the Docker firewall integration units"),
     )
 
@@ -98,6 +106,17 @@ def _sync_after_apply(policy_loaded: Callable[[], bool]) -> None:
     systemd.service(
         name=_("Sync Docker bridge interfaces after firewall application"),
         service=_SYNC_UNIT,
+        running=True,
+        restarted=True,
+        _if=policy_loaded,
+        _sudo=True,
+    )
+
+
+def _recover_after_apply(policy_loaded: Callable[[], bool]) -> None:
+    systemd.service(
+        name=_("Recreate Docker firewall rules after a full ruleset flush"),
+        service=_RECOVER_UNIT,
         running=True,
         restarted=True,
         _if=policy_loaded,

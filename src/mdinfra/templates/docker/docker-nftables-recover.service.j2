@@ -1,0 +1,14 @@
+[Unit]
+Description=Recreate Docker firewall rules after a full ruleset flush
+Requisite=nftables.service
+After=nftables.service
+{% if full_flush %}
+PartOf=nftables.service
+{% endif %}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Docker restarts the bridge watcher. Keep it out of the daemon's stop transaction.
+ExecStart=/bin/systemctl try-restart docker.service
+ExecReload=/bin/systemctl try-restart docker.service
