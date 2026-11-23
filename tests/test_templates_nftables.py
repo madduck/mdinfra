@@ -117,13 +117,15 @@ def test_ruleset_clears_output_fallback_when_output_filtered() -> None:
 
 
 def test_flush_only_manages_the_table_by_default() -> None:
-    """By default the prelude deletes only the managed table."""
+    """Preserve other families' tables, even when they have the same name."""
     rendered = template_env.get_template("nftables/flush.j2").render(
         config=NftablesConfig.from_host_data({"table_name": "filter"}),
     )
 
-    assert "delete table inet filter" in rendered
-    assert "flush ruleset" not in rendered
+    assert [line for line in rendered.splitlines() if not line.startswith("#")] == [
+        "table inet filter",
+        "delete table inet filter",
+    ]
 
 
 def test_flush_can_enforce_the_entire_ruleset() -> None:

@@ -521,7 +521,8 @@ The `nftables` argument holds the firewall settings:
 
 Set `accept_incoming_proto41` to `true` to accept IPv6-in-IP from any source, or
 to a source address or network to restrict it. Set `enforce_entire_ruleset` to
-`true` to flush the whole ruleset on reload instead of only the managed table.
+`true` to flush the whole ruleset on reload. By default, the firewall replaces
+only its `inet` table. It leaves tables in other address families in place.
 
 Run the deployment to apply changes to the editable policy. A service reload
 loads the selected policy, not the editable draft.

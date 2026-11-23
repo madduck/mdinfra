@@ -14,11 +14,7 @@
 flush ruleset
 {% else %}
 # As per nftables.enforce_entire_ruleset,
-# only manage the {{ config.table_name }} table
-table ip {{ config.table_name }}
-delete table ip {{ config.table_name }}
-table ip6 {{ config.table_name }}
-delete table ip6 {{ config.table_name }}
+# only manage the inet {{ config.table_name }} table
 table inet {{ config.table_name }}
 delete table inet {{ config.table_name }}
 {% endif %}
