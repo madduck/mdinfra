@@ -1,0 +1,14 @@
+table inet {{ table_name }} {
+  set docker-ifaces {
+    type ifname
+  }
+
+  chain {{ input_chain_name }} {
+    iifname @docker-ifaces accept;
+  }
+
+  chain forward_pre {
+    iifname @docker-ifaces accept;
+    oifname @docker-ifaces accept;
+  }
+}

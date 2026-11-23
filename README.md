@@ -595,6 +595,36 @@ registering firewall requirements. It does not manage a Syncthing service.
 
 The firewall provider renders these requests with its standard port template.
 
+### Docker
+
+`docker.ensure()` installs the `docker.io` and `docker-compose` packages. Pass
+an open `Firewall` context to integrate Docker with the host firewall:
+
+```python
+from mdinfra.contexts.firewall import Firewall
+from mdinfra.deploys import docker
+
+with Firewall() as firewall:
+    docker.ensure(firewall=firewall)
+```
+
+Keep `enforce_entire_ruleset` set to `False`. Docker manages its own rules for
+forwarding and address translation. A full ruleset flush deletes those rules.
+The deployment rejects that setting rather than restarting Docker.
+
+The integration queries the local Docker daemon for bridge networks. A bridge
+connects containers to the host network. The `docker-ifaces` set includes the
+default bridge and custom bridges, such as those that Compose creates. The host
+firewall allows containers on those bridges to connect to host services. It also
+accepts forwarded traffic to or from the bridges in its own table. Docker's
+forwarding rules can still drop that traffic.
+
+The `docker-nftables-sync.service` unit updates the set when Docker creates or
+removes a bridge network. It also restores the set after the deploy applies the
+firewall and after `nftables.service` reloads or restarts. If you load the rules
+directly with `nft -f`, run `systemctl reload docker-nftables-sync.service` to
+restore the set. Omit `firewall` to install only the packages.
+
 ### libvirt daemon
 
 The `mdinfra.deploys.libvirt` module installs libvirt with its network and

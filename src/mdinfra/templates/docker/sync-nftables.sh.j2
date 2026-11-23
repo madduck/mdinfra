@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+
+local_docker() {
+    docker --host=unix:///run/docker.sock "$@"
+}
+
+if [ "${1:-}" = watch ]; then
+    # Replay events from before the initial scan so it cannot miss a change.
+    since=$(date +%s)
+    "$0"
+    systemd-notify --ready
+    local_docker events --since "$since" --filter type=network \
+        --filter event=create --filter event=destroy |
+        while IFS= read -r event; do
+            # A concurrent destroy can interrupt inspection. Process its event next.
+            "$0" || :
+        done
+    exit
+fi
+
+# Do not overlap a policy reload's refresh with an event-driven refresh.
+exec 9>/run/mdinfra-docker-nftables.lock
+flock -x 9
+
+table={{ shell_quote(table_name) }}
+# The baseline does not declare optional sets.
+nft list set inet "$table" docker-ifaces >/dev/null 2>&1 || exit 0
+
+networks=$(local_docker network ls --filter driver=bridge --quiet --no-trunc)
+elements=
+while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    iface=$(local_docker network inspect --format \
+        '{% raw %}{{index .Options "com.docker.network.bridge.name"}}{% endraw %}' "$id")
+    if [ -z "$iface" ]; then
+        # Docker uses this name for bridge networks without an explicit name.
+        iface=$(printf 'br-%.12s' "$id")
+    fi
+    case "$iface" in
+        *[!a-zA-Z0-9_.-]*)
+            printf 'Cannot add Docker bridge "%s" to nftables: unsupported name.\n' "$iface" >&2
+            exit 1 ;;
+    esac
+    elements="$elements${elements:+, }\"$iface\""
+done <<EOF
+$networks
+EOF
+
+{
+    printf 'flush set inet %s docker-ifaces\n' "$table"
+    if [ -n "$elements" ]; then
+        printf 'add element inet %s docker-ifaces { %s }\n' "$table" "$elements"
+    fi
+} | nft -f -
