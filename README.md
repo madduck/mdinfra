@@ -696,8 +696,9 @@ must be able to reach the DNS server through its existing network configuration.
 
 The hook removes the rule when the network stops. It combines the active rules
 in `.mdinfra-libvirt.servers` and reloads the running host dnsmasq when the list
-changes. The deployment checks the Debian dnsmasq configuration and restarts the
-running service when it installs or changes the `servers-file` setting. At boot,
+changes. If the `servers-file` setting changes while the service runs, the
+deployment tests the main configuration and drop-ins with `dnsmasq --test`. If
+the test passes, the deployment restarts the service. At boot,
 `systemd-tmpfiles` removes the old rules and clears the list. The hook applies
 only to network events. It does not scan networks that are already active.
 

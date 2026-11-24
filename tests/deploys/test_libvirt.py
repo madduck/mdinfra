@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 
 # Execute generated configuration commands only against temporary files.
@@ -203,13 +204,47 @@ def test_restarts_dnsmasq_only_when_installing_the_servers_file_setting() -> Non
         "# Libvirt zone rules. dnsmasq reads this list again on SIGHUP.\n"
         "servers-file=/etc/dnsmasq.d/.mdinfra-libvirt.servers\n"
     )
-    command = (
-        "if systemctl is-active --quiet dnsmasq.service; then "
-        "/etc/init.d/dnsmasq checkconfig && "
-        "systemctl try-restart dnsmasq.service; fi"
+    restart = "systemctl try-restart dnsmasq.service"
+    assert any(restart in command for command in _commands())
+    assert not any(restart in command for command in _commands({path: contents}))
+
+
+@pytest.mark.parametrize("service_status,check_status", [(3, 0), (0, 1), (0, 0)])
+def test_checks_dnsmasq_configuration_without_an_init_script(
+    tmp_path: Path, service_status: int, check_status: int
+) -> None:
+    """Check the main configuration and drop-ins before restarting dnsmasq."""
+    log = tmp_path / "calls"
+    stubs = {
+        "systemctl": f'if [ "$1" = is-active ]; then exit {service_status}; fi\n',
+        "dnsmasq": f"exit {check_status}\n",
+    }
+    for name, body in stubs.items():
+        stub = tmp_path / name
+        stub.write_text(
+            f"#!/bin/sh\nprintf '%s %s\\n' {name} \"$*\" >> {quote(str(log))}\n{body}",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+    command = next(
+        command for command in _commands() if "systemctl try-restart dnsmasq" in command
     )
-    assert command in _commands()
-    assert command not in _commands({path: contents})
+    assert "/etc/init.d/" not in command
+    # The generated command can find only the temporary service and DNS tools.
+    result = subprocess.run(  # nosec B603
+        ["/bin/sh", "-c", command],
+        env={**os.environ, "PATH": str(tmp_path)},
+        check=False,
+    )
+    expected = ["systemctl is-active --quiet dnsmasq.service"]
+    if service_status == 0:
+        expected.append(
+            "dnsmasq --test --conf-dir=/etc/dnsmasq.d,.dpkg-dist,.dpkg-old,.dpkg-new"
+        )
+        if check_status == 0:
+            expected.append("systemctl try-restart dnsmasq.service")
+    assert result.returncode == check_status
+    assert log.read_text(encoding="utf-8").splitlines() == expected
 
 
 @pytest.mark.parametrize("target", [None, "old-hook.sh", "libvirt-hook.sh"])

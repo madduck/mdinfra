@@ -130,8 +130,8 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         name="Activate the libvirt forwarding list in an active dnsmasq service",
         commands=(
             "if systemctl is-active --quiet dnsmasq.service; then "
-            "/etc/init.d/dnsmasq checkconfig && "
-            "systemctl try-restart dnsmasq.service; fi"
+            f"dnsmasq --test --conf-dir={_DNSMASQ_DIR},.dpkg-dist,.dpkg-old,.dpkg-new "
+            "&& systemctl try-restart dnsmasq.service; fi"
         ),
         _if=dnsmasq_config.did_change,
         _sudo=True,
