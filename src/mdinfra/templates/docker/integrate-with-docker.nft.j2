@@ -4,8 +4,14 @@ table inet {{ table_name }} {
   }
 
   chain {{ input_chain_name }} {
-    iifname @docker-ifaces accept;
+    iifname @docker-ifaces jump input_docker;
   }
+
+  chain input_docker {
+		udp dport { 53, 67, 123 } accept
+		tcp dport 53 accept
+		accept comment "Delegated to Docker table"
+	}
 
   chain forward_pre {
     iifname @docker-ifaces accept;
