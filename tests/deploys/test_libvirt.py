@@ -54,7 +54,7 @@ def _commands(
             f"atime=0 mtime=0 ctime=0 size={len(content)} '{path}'"
         )
         checksum = hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()
-        responses[re.compile(rf"sha1sum .*{re.escape(path)}")] = f"{checksum}  {path}"
+        responses[re.compile(rf"sha1sum .*{re.escape(path)}")] = f"{checksum}  -"
     for path, target in (links or {}).items():
         responses[re.compile(rf"stat .*{re.escape(path)} ")] = (
             f"user=root group=root mode=lrwxrwxrwx "
@@ -121,7 +121,7 @@ def _commands(
 
 
 def test_installs_packages() -> None:
-    """Install the daemon, drivers, and client for network queries."""
+    """Install the daemon, drivers, client, and DNS hook runtime."""
     commands = _commands()
     install = next(
         command
@@ -133,6 +133,7 @@ def test_installs_packages() -> None:
         "libvirt-daemon-driver-network",
         "libvirt-daemon-driver-nwfilter",
         "libvirt-clients",
+        "python3",
     ):
         assert package in install
 
@@ -184,12 +185,31 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
     ("path", "mode"),
     [
         ("/etc/libvirt/hooks/libvirt-hook.sh", "755"),
+        ("/etc/libvirt/hooks/network.d/forward-dns.py", "755"),
+        ("/etc/tmpfiles.d/mdinfra-libvirt-dns.conf", "644"),
+        ("/etc/dnsmasq.d/mdinfra-libvirt.conf", "644"),
         ("/etc/default/libvirt-guests.local", "644"),
     ],
 )
 def test_installs_templates(path: str, mode: str) -> None:
     """Install executable hooks and read-only configuration files."""
     assert f"chmod {mode} {path}" in _commands()
+
+
+def test_restarts_dnsmasq_only_when_installing_the_servers_file_setting() -> None:
+    """Check the host configuration before restarting a running DNS service."""
+    path = "/etc/dnsmasq.d/mdinfra-libvirt.conf"
+    contents = (
+        "# Libvirt zone rules. dnsmasq reads this list again on SIGHUP.\n"
+        "servers-file=/etc/dnsmasq.d/.mdinfra-libvirt.servers\n"
+    )
+    command = (
+        "if systemctl is-active --quiet dnsmasq.service; then "
+        "/etc/init.d/dnsmasq checkconfig && "
+        "systemctl try-restart dnsmasq.service; fi"
+    )
+    assert command in _commands()
+    assert command not in _commands({path: contents})
 
 
 @pytest.mark.parametrize("target", [None, "old-hook.sh", "libvirt-hook.sh"])

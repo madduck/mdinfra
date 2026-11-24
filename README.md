@@ -635,10 +635,10 @@ install only the packages.
 ### libvirt daemon
 
 The `mdinfra.deploys.libvirt` module installs libvirt with its network and
-nwfilter drivers, plus `libvirt-clients` for network queries with `virsh`. Its
-`ensure_daemon` deployment selects the nftables backend in
-`/etc/libvirt/network.conf` and `/etc/libvirt/nwfilter.conf`. It preserves other
-configuration in both files.
+nwfilter drivers. It installs `libvirt-clients` for network queries with `virsh`
+and `python3` for the DNS hook. Its `ensure_daemon` deployment selects the
+nftables backend in `/etc/libvirt/network.conf` and
+`/etc/libvirt/nwfilter.conf`. It preserves other configuration in both files.
 
 ```python
 from pyinfra import host
@@ -651,9 +651,9 @@ with Firewall(host.data.get("nftables", {})) as firewall:
 ```
 
 Pass the `libvirt` configuration dictionary explicitly. The deployment installs
-the hook dispatcher and guest defaults with or without a firewall context. If
-you pass an open context, it registers guest-bridge requirements and installs
-the firewall hooks and restoration units.
+the hook dispatcher, DNS forwarding hook, and guest defaults with or without a
+firewall context. If you pass an open context, it registers guest-bridge
+requirements and installs the firewall hooks and restoration units.
 
 The libvirt deployment owns five integration templates under
 `src/mdinfra/templates/libvirt`:
@@ -673,6 +673,35 @@ Put local overrides for libvirt templates in `templates/libvirt`.
 The deployment links `/etc/libvirt/hooks/network` to `libvirt-hook.sh` in the
 same directory. It fails if the path exists and is not a symbolic link. Put
 custom network hooks in `/etc/libvirt/hooks/network.d`.
+
+#### Forward DNS for active networks
+
+Configure the host `dnsmasq.service` to read `/etc/dnsmasq.d`. Restrict its
+listeners so it does not bind the addresses that libvirt uses for DNS. For
+example, use `bind-interfaces` and `interface=lo` for a host-only resolver. Keep
+`servers-file` free for this deployment. dnsmasq allows only one such setting.
+
+When a network starts, `forward-dns.py` writes
+`/etc/dnsmasq.d/.mdinfra-libvirt-<network>.conf`. The rule forwards the DNS zone
+named after the network to libvirt’s DNS listener on the bridge address. The
+network name must be a valid DNS name. For local records, set the network’s
+libvirt `<domain>` to the same name. Set `localOnly="yes"` to stop libvirt from
+sending unanswered queries for that zone back to the host resolver.
+
+If libvirt does not run DNS on the bridge, the hook uses Nmap, if installed, to
+ask for the DNS server in an IPv4 DHCP offer. DHCP supplies network
+configuration to clients. The probe does not change the host’s addresses or
+acquire a lease. The hook writes no rule if it finds no DNS address. The host
+must be able to reach the DNS server through its existing network configuration.
+
+The hook removes the rule when the network stops. It combines the active rules
+in `.mdinfra-libvirt.servers` and reloads the running host dnsmasq when the list
+changes. The deployment checks the Debian dnsmasq configuration and restarts the
+running service when it installs or changes the `servers-file` setting. At boot,
+`systemd-tmpfiles` removes the old rules and clears the list. The hook applies
+only to network events. It does not scan networks that are already active.
+
+#### Configure guest defaults and firewall integration
 
 The deployment adds a managed block at the top of `/etc/default/libvirt-guests`
 to source `/etc/default/libvirt-guests.local`. It preserves the rest of the main
@@ -703,12 +732,12 @@ commands in values do not expand. Use valid shell variable names as keys. An
 omitted or empty mapping produces a local file without assignments. The
 deployment installs this file as `root:root` with mode `0644`.
 
-The dispatcher and network hook are executable. The helper has no `.sh`
-extension because `run-parts` skips filenames that contain dots. The dispatcher
-passes libvirt's arguments and network XML to each helper. The network hook adds
-the bridge to the `libvirt_ifaces` set on `started` and removes it on `stopped`.
-The forwarding rules delegate traffic on these interfaces to libvirt's own
-firewall rules.
+The dispatcher and network hooks are executable. The firewall helper has no
+`.sh` extension because `run-parts` skips filenames that contain dots. The
+dispatcher passes libvirt's arguments and network XML to each matching helper.
+Libvirt runs `forward-dns.py` directly. The firewall hook adds the bridge to the
+`libvirt_ifaces` set on `started` and removes it on `stopped`. The forwarding
+rules delegate traffic on these interfaces to libvirt's own firewall rules.
 
 The firewall context supplies the table and input chain for both rules and
 runtime hooks. For example, set the table with

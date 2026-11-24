@@ -1,4 +1,4 @@
-"""Install libvirt's network daemons with optional host-firewall integration."""
+"""Install libvirt's network daemons with host DNS and firewall integration."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import OperationMeta
-from pyinfra.operations import apt, files, systemd
+from pyinfra.operations import apt, files, server, systemd
 
 from ..operations.files import ensure_directory, write_template
 from ..operations.systemd import reload_if_changed
@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from ..contexts.firewall import Firewall
 
 _HOOK_DIR = "/etc/libvirt/hooks"
+_DNSMASQ_DIR = "/etc/dnsmasq.d"
+_DNSMASQ_PREFIX = ".mdinfra-libvirt-"
+_DNSMASQ_SERVERS = f"{_DNSMASQ_DIR}/.mdinfra-libvirt.servers"
 
 
 @deploy("libvirt-daemon")
@@ -36,6 +39,9 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
 
     Link ``/etc/libvirt/hooks/network`` to the generic dispatcher. Fail rather
     than replace an existing non-link. The dispatcher runs network hook helpers.
+    Install a native libvirt hook that updates the host dnsmasq on network start
+    and stop. Use the network's bridge address for libvirt DNS, or find a DNS
+    server via DHCP when Nmap is available. Remove stale rules at boot.
 
     Source ``libvirt.libvirt-guests.defaults`` at the top of the main defaults
     file without replacing other configuration. Later assignments take precedence.
@@ -59,12 +65,13 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         )
         firewall.after_apply("libvirt/restore", _restore_bridges)
     apt.packages(
-        name="Install libvirt daemon and network drivers",
+        name="Install libvirt daemon, network drivers and hook runtime",
         packages=[
             "libvirt-daemon",
             "libvirt-daemon-driver-network",
             "libvirt-daemon-driver-nwfilter",
             "libvirt-clients",
+            "python3",
         ],
         _sudo=True,
     )
@@ -78,9 +85,15 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
             ensure_newline=True,
             _sudo=True,
         )
-    for path in (_HOOK_DIR, f"{_HOOK_DIR}/network.d"):
+    for path in (_HOOK_DIR, f"{_HOOK_DIR}/network.d", "/etc/tmpfiles.d", _DNSMASQ_DIR):
         ensure_directory(path)
+    files.file(
+        path=_DNSMASQ_SERVERS, user="root", group="root", mode="0644", _sudo=True
+    )
     context = {
+        "dnsmasq_dir": _DNSMASQ_DIR,
+        "dnsmasq_prefix": _DNSMASQ_PREFIX,
+        "dnsmasq_servers": _DNSMASQ_SERVERS,
         "hook_dir": quote(_HOOK_DIR),
         "libvirt_guests_defaults": libvirt.get("libvirt-guests", {}).get(
             "defaults", {}
@@ -89,12 +102,40 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     }
     for template, path, mode in (
         ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "0755"),
+        # The extension lets libvirt run this hook without run-parts repeating it.
+        ("forward-dns.py.j2", f"{_HOOK_DIR}/network.d/forward-dns.py", "0755"),
+        (
+            "dnsmasq-cleanup.conf.j2",
+            "/etc/tmpfiles.d/mdinfra-libvirt-dns.conf",
+            "0644",
+        ),
         ("libvirt-guests.local.j2", "/etc/default/libvirt-guests.local", "0644"),
     ):
         write_template(
             ManagedFile(path, f"libvirt/{template}", context, mode, "root", "root"),
             sudo=True,
         )
+    dnsmasq_config = write_template(
+        ManagedFile(
+            f"{_DNSMASQ_DIR}/mdinfra-libvirt.conf",
+            "libvirt/dnsmasq.conf.j2",
+            context,
+            "0644",
+            "root",
+            "root",
+        ),
+        sudo=True,
+    )
+    server.shell(
+        name="Activate the libvirt forwarding list in an active dnsmasq service",
+        commands=(
+            "if systemctl is-active --quiet dnsmasq.service; then "
+            "/etc/init.d/dnsmasq checkconfig && "
+            "systemctl try-restart dnsmasq.service; fi"
+        ),
+        _if=dnsmasq_config.did_change,
+        _sudo=True,
+    )
     files.link(
         name="Install libvirt hook for networks",
         path=f"{_HOOK_DIR}/network",

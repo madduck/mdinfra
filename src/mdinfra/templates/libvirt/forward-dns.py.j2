@@ -1,0 +1,162 @@
+#!/usr/bin/python3
+"""Update the host dnsmasq when a libvirt network starts or stops."""
+
+from __future__ import annotations
+
+import fcntl
+import re
+import subprocess
+import sys
+import syslog
+from ipaddress import IPv4Address, IPv6Address, ip_address
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from xml.etree import ElementTree as ET
+
+CONFIG_DIR = Path({{ dnsmasq_dir | tojson }})
+CONFIG_PREFIX = {{ dnsmasq_prefix | tojson }}
+SERVERS_FILE = Path({{ dnsmasq_servers | tojson }})
+DNSMASQ_SERVICE = "dnsmasq.service"
+LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
+INTERFACE = re.compile(r"[a-zA-Z0-9_.-]{1,15}")
+MANAGED_MODES = {"none", "nat", "route", "open"}
+
+
+def _dhcp_server(bridge: str) -> str | None:
+    # Send only DHCPDISCOVER. Do not obtain a lease or change the interface.
+    try:
+        result = subprocess.run(
+            [
+                "nmap",
+                "-n",
+                "-e",
+                bridge,
+                "--script",
+                "broadcast-dhcp-discover",
+                "--script-args",
+                "broadcast-dhcp-discover.timeout=2s",
+                "-oX",
+                "-",
+            ],
+            capture_output=True,
+            timeout=5,
+            check=True,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+    scan = ET.fromstring(result.stdout)
+    for offer in scan.findall(
+        "./prescript/script[@id='broadcast-dhcp-discover']/table"
+    ):
+        if offer.findtext("./elem[@key='Interface']") != bridge:
+            continue
+        servers = offer.findall("./table[@key='Domain Name Server']/elem")
+        servers.extend(offer.findall("./elem[@key='Domain Name Server']"))
+        for server in servers:
+            try:
+                address = IPv4Address(server.text or "")
+            except ValueError:
+                continue
+            if not (
+                address.is_unspecified or address.is_multicast or address.is_loopback
+            ):
+                return str(address)
+    return None
+
+
+def _forwarder(network: ET.Element) -> str | None:
+    bridge = network.find("bridge")
+    interface = bridge.get("name", "") if bridge is not None else ""
+    if not INTERFACE.fullmatch(interface):
+        return None
+
+    forward = network.find("forward")
+    mode = forward.get("mode", "nat") if forward is not None else "none"
+    if mode in MANAGED_MODES and network.find("./dns[@enable='no']") is None:
+        ipv6: IPv6Address | None = None
+        for item in network.findall("ip"):
+            try:
+                address = ip_address(item.get("address", ""))
+            except ValueError:
+                continue
+            if isinstance(address, IPv4Address):
+                return str(address)
+            if address.scope_id is None and ipv6 is None:
+                ipv6 = address
+        if ipv6 is not None:
+            return f"{ipv6}%{interface}" if ipv6.is_link_local else str(ipv6)
+
+    return _dhcp_server(interface)
+
+
+def _update_rule(path: Path, rule: str | None) -> bool:
+    try:
+        if rule is None:
+            path.unlink()
+            return True
+        if path.read_text(encoding="utf-8") == rule:
+            return False
+    except FileNotFoundError:
+        if rule is None:
+            return False
+
+    # dnsmasq ignores dotfiles. Publish the complete file in one rename.
+    with NamedTemporaryFile(dir=path.parent, prefix=".", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(rule.encode("utf-8"))
+            stream.close()
+            temporary.chmod(0o644)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return True
+
+
+def _handle_event(name: str, event: str) -> None:
+    if event not in {"started", "stopped"} or not CONFIG_DIR.is_dir():
+        return
+    zone = name.removesuffix(".")
+    if len(zone) > 253 or not all(LABEL.fullmatch(label) for label in zone.split(".")):
+        return
+    rule = None
+    if event == "started":
+        root = ET.parse(sys.stdin).getroot()
+        network = root if root.tag == "network" else root.find("network")
+        if network is None:
+            return
+        if forwarder := _forwarder(network):
+            rule = f"server=/{zone}/{forwarder}\n"
+    # Serialise the combined list across hooks for different networks. dnsmasq
+    # skips the dotfiles, but reads SERVERS_FILE again on reload.
+    with SERVERS_FILE.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _update_rule(CONFIG_DIR / f"{CONFIG_PREFIX}{name}.conf", rule)
+        servers = "".join(
+            fragment.read_text(encoding="utf-8")
+            for fragment in sorted(CONFIG_DIR.glob(f"{CONFIG_PREFIX}*.conf"))
+        )
+        changed = _update_rule(SERVERS_FILE, servers)
+    if not changed:
+        return
+    status = subprocess.run(
+        ["systemctl", "is-active", "--quiet", DNSMASQ_SERVICE], timeout=5
+    )
+    if status.returncode == 0:
+        subprocess.run(
+            ["systemctl", "--no-block", "reload", DNSMASQ_SERVICE],
+            timeout=5,
+            check=True,
+        )
+
+
+if __name__ == "__main__":
+    network_name, operation = sys.argv[1:3]
+    try:
+        _handle_event(network_name, operation)
+    except (ET.ParseError, OSError, subprocess.SubprocessError) as error:
+        # DNS forwarding must not block network startup or teardown.
+        syslog.syslog(
+            syslog.LOG_WARNING, f"libvirt DNS forwarding for {network_name}: {error}"
+        )
