@@ -4,6 +4,47 @@ umask 077
 etc=/etc
 managed=$etc/sudoers.d
 local_dir=$etc/sudoers.local.d
+mode=${1:-apply}
+
+main_policy() {
+  printf '%s@includedir %s\n@includedir %s\n' \
+    {{ managed_header | shquote }} "$managed" "$local_dir"
+}
+
+matches_file() {
+  [ ! -L "$1" ] && [ -f "$1" ] &&
+    [ "$(stat -c '%u:%g:%a' -- "$1")" = "0:0:$2" ] && cmp -s -- - "$1"
+}
+
+for_each_stale() {
+  for path in "$managed"/* "$managed"/.[!.]* "$managed"/..?*; do
+    if [ ! -L "$path" ] && { [ ! -e "$path" ] || [ -d "$path" ]; }; then
+      continue
+    fi
+    case ${path##*/} in
+      {{ fragments | join('|') }}) ;;
+      *) "$@" "$path" ;;
+    esac
+  done
+}
+
+policy_matches() {
+  [ ! -L "$managed" ] && [ -d "$managed" ] &&
+    [ "$(stat -c '%u:%g:%a' -- "$managed")" = "0:0:750" ] &&
+    [ -d "$local_dir" ] && [ -z "$(for_each_stale printf '%s')" ] || return 1
+{% for name, content in fragments.items() %}
+  printf '%s' {{ content | shquote }} | matches_file "$managed/{{ name }}" 440 || return 1
+{% endfor %}
+  main_policy | matches_file "$etc/sudoers" 660
+}
+
+if [ "$mode" != apply ]; then
+  policy_matches || exit 1
+  if [ "$mode" = plan ]; then
+    exit 0
+  fi
+fi
+
 # Never follow a link when purging the directory that this deploy owns.
 if [ -L "$managed" ]; then
   printf '%s\n' "Refusing to purge a symbolic link: $managed" >&2
@@ -35,6 +76,9 @@ fi
 printf '@includedir "%s"\n@includedir "%s"\n' \
   "$stage/fragments" "$check_local" > "$stage/check"
 /usr/sbin/visudo --check --strict --file="$stage/check"
+if [ "$mode" = check ]; then
+  exit 0
+fi
 
 install -d -o root -g root -m 0750 -- "$managed"
 if [ "$check_local" != "$local_dir" ]; then
@@ -42,13 +86,12 @@ if [ "$check_local" != "$local_dir" ]; then
 fi
 
 publish() {
-  source=$1 target=$2 mode=$3
-  if [ ! -L "$target" ] && [ -f "$target" ] && cmp -s -- "$source" "$target" &&
-    [ "$(stat -c '%u:%g:%a' -- "$target")" = "0:0:$mode" ]; then
+  source=$1 target=$2 file_mode=$3
+  if matches_file "$target" "$file_mode" < "$source"; then
     return
   fi
   chown root:root -- "$source"
-  chmod "$mode" -- "$source"
+  chmod "$file_mode" -- "$source"
   mv -fT -- "$source" "$target"
 }
 
@@ -56,16 +99,7 @@ publish() {
 publish "$stage/fragments/{{ name }}" "$managed/{{ name }}" 440
 {% endfor %}
 
-for path in "$managed"/* "$managed"/.[!.]* "$managed"/..?*; do
-  if [ -d "$path" ] && [ ! -L "$path" ]; then
-    continue
-  fi
-  case ${path##*/} in
-    {{ fragments | join('|') }}) ;;
-    *) rm -f -- "$path" ;;
-  esac
-done
+for_each_stale rm -f --
 
-printf '%s@includedir %s\n@includedir %s\n' \
-  {{ managed_header | shquote }} "$managed" "$local_dir" > "$stage/sudoers"
+main_policy > "$stage/sudoers"
 publish "$stage/sudoers" "$etc/sudoers" 660

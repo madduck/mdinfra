@@ -480,7 +480,9 @@ with Sudoers() as rules:
 
 On the host, `visudo --check` makes sure that each staged file and the full
 policy, including local rules, are valid. If a check fails, the context does not
-replace or remove live sudo rules.
+replace or remove live sudo rules. Pyinfra lists `Validate and install sudoers`
+once for all hosts in the deploy. Each host reports `Success` if the policy
+changes, or `No changes` if the installed policy is valid and matches the plan.
 
 ### Firewall context
 

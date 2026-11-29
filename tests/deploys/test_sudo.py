@@ -1,7 +1,9 @@
 """Exercise the sudoers context and its staged publication in an isolated tree."""
 
+import re
 import shutil
 import subprocess  # nosec B404
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from shlex import quote
@@ -50,6 +52,7 @@ def _publish(
     *,
     visudo: str | None = None,
     reject: str = "",
+    mode: str = "apply",
 ) -> subprocess.CompletedProcess[str]:
     # Use the current user's UID and GID instead of root's in the sandbox.
     commands = """
@@ -80,12 +83,82 @@ visudo() {{
     )
     # Run the project-generated script against the isolated tree only.
     return subprocess.run(  # nosec B603, B607
-        ["sh", "-c", commands + script],
+        ["sh", "-c", commands + script, "sh", mode],
         text=True,
         capture_output=True,
         check=False,
         timeout=5,
     )
+
+
+def test_cli_groups_host_policies_and_reports_changes(tmp_path: Path) -> None:
+    """Report each host under the same operation even if its policy differs."""
+    inventory = tmp_path / "inventory.py"
+    inventory.write_text(
+        "hosts = [\n"
+        '    (f"@fake/{name}", {"fake_delay": 0, "fake_delay_jitter": 0,\n'
+        '     "fake_responses": {"uname -n": f"{name}.example.org",\n'
+        '                        "uname -s": "Linux", "id -u": "0",\n'
+        '                        "sudoers-current": "sudoers-current"\n'
+        '                        if name == "current" else ""}})\n'
+        '    for name in ("current", "changed")\n'
+        "]\n",
+        encoding="utf-8",
+    )
+    deploy = tmp_path / "deploy.py"
+    deploy.write_text(
+        "from mdinfra.contexts.sudoers import Sudoers\nwith Sudoers():\n    pass\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(  # nosec B603 -- fixed executable and temporary inputs
+        [
+            str(Path(sys.executable).with_name("pyinfra")),
+            str(inventory),
+            str(deploy),
+            "--yes",
+        ],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    output = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", result.stderr)
+    operation = "--> Starting operation: sudoers | Validate and install sudoers"
+    assert output.count(operation) == 1, output
+    policy_output = output.split(operation, 1)[1].split("--> Starting operation:", 1)[0]
+    assert re.search(r"\[@fake/current\]\s+No changes", policy_output), policy_output
+    assert re.search(r"\[@fake/changed\]\s+Success", policy_output), policy_output
+    assert "Skipped" not in policy_output
+
+
+def test_current_policy_is_checked_but_not_published(
+    state: State,
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Plan without validation, then validate without publishing during execution."""
+    run_shell = FakeConnector.run_shell_command
+    modes: list[str] = []
+
+    def run(
+        connector: FakeConnector, command: str | StringCommand, **kwargs: Any
+    ) -> tuple[bool, CommandOutput]:
+        if "sudoers-current" in str(command):
+            mode = str(command).split(" >/dev/null 2>&1;", 1)[0].rsplit(maxsplit=1)[1]
+            modes.append(mode)
+            assert kwargs["_sudo"] is True
+            return True, CommandOutput([OutputLine("stdout", "sudoers-current")])
+        return run_shell(connector, command, **kwargs)
+
+    monkeypatch.setattr(FakeConnector, "run_shell_command", run)
+    add_deploy(state, _default_policy)
+    run_ops(state)
+    assert modes == ["plan", "check"]
+    assert f"{host.print_prefix}No changes" in caplog.messages
+    assert not any(command.startswith("set -eu") for command in _commands(host))
 
 
 @pytest.mark.parametrize("uid", ["0", "1000"])
@@ -183,6 +256,45 @@ def test_defaults_and_purge(state: State, host: Host, etc: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert main.stat().st_ino == previous_inode
     assert not list(etc.glob(".mdinfra-sudo.*"))
+
+
+@pytest.mark.parametrize(
+    "drift", ["stale", "file-mode", "directory-mode", "main", "local"]
+)
+def test_policy_probe_checks_live_state(
+    state: State, host: Host, etc: Path, drift: str
+) -> None:
+    """Treat stale entries, metadata and missing files as changes without writing."""
+    add_deploy(state, _default_policy)
+    run_ops(state)
+    assert _publish(host, etc).returncode == 0
+    managed = etc / "sudoers.d"
+    checks = etc.parent / "checks"
+    checks.unlink()
+    assert _publish(host, etc, mode="plan").returncode == 0
+    assert not checks.exists()
+    assert _publish(host, etc, mode="check").returncode == 0
+    assert checks.read_text().splitlines()[-1] == "check"
+    assert _publish(host, etc, mode="check", reject="check").returncode != 0
+
+    match drift:
+        case "stale":
+            (managed / ".stale").symlink_to(etc / "missing")
+        case "file-mode":
+            (managed / "00-defaults").chmod(0o600)
+        case "directory-mode":
+            managed.chmod(0o755)
+        case "main":
+            (etc / "sudoers").write_text("# drift\n", encoding="utf-8")
+        case "local":
+            (etc / "sudoers.local.d").rmdir()
+
+    checks.unlink()
+    for mode in ("plan", "check"):
+        assert _publish(host, etc, mode=mode).returncode != 0
+    assert not checks.exists()
+    assert _publish(host, etc).returncode == 0
+    assert _publish(host, etc, mode="check").returncode == 0
 
 
 def test_group_configuration_and_extension(

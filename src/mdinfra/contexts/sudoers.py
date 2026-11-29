@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Generator, Mapping
 from gettext import gettext as _
 from shlex import quote
 from typing import Any
 
 from jinja2 import Environment, StrictUndefined
+from pyinfra.api.command import StringCommand
+from pyinfra.api.operation import operation
+from pyinfra.context import host
 from pyinfra.facts.server import Command, Hostname
 from pyinfra.operations import apt, server
 
@@ -24,6 +27,20 @@ from ..util import get_template_loader
 from ._base import DeployContext
 
 _DEFAULT_CONFIG = SudoConfig()
+
+
+@operation()
+def _apply_policy(get_script: Callable[[], str]) -> Generator[StringCommand]:
+    """Validate the policy and yield a command only if publication is needed."""
+    script = get_script()
+    mode = "check" if host.state.is_executing else "plan"
+    # A failed check needs the normal operation to show the original error.
+    probe = (
+        f"if sh -c {quote(script)} sh {mode} >/dev/null 2>&1; "
+        "then printf '%s\\n' sudoers-current; fi"
+    )
+    if host.get_fact(Command, command=probe) != "sudoers-current":
+        yield StringCommand(script)
 
 
 class Sudoers(DeployContext[Fragment]):
@@ -114,8 +131,15 @@ class Sudoers(DeployContext[Fragment]):
                 system=True,
                 _sudo=use_sudo,
             )
-        # Run every policy change under a single sudo invocation so there is no
-        # need to ask the policy for permission partway through the update.
-        server.shell(
-            name=_("Validate and install sudoers"), commands=script, _sudo=use_sudo
+
+        def get_script() -> str:
+            # Pyinfra hashes the function name, not the host's rendered policy.
+            return script
+
+        # Keep all policy writes in one sudo invocation. Do not ask the policy
+        # for permission partway through the update.
+        _apply_policy(
+            get_script=get_script,
+            name=_("Validate and install sudoers"),
+            _sudo=use_sudo,
         )
