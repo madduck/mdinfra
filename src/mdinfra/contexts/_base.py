@@ -25,6 +25,11 @@ class DeployContext[Fragment](ABC):
     def _active_key(self) -> str:
         return f"_mdinfra_{self._name}_active"
 
+    @property
+    def _deploy_name(self) -> str:
+        """Return the Pyinfra deploy label, which defaults to the context name."""
+        return self._name
+
     def __enter__(self) -> Self:
         """Open the context for the current host."""
         if self._entered:
@@ -55,7 +60,7 @@ class DeployContext[Fragment](ABC):
             if exc_type is None:
                 # Do not inherit deployment-wide conditions or ignore failures.
                 with self._host.deploy(
-                    name=self._name,
+                    name=self._deploy_name,
                     kwargs={  # type: ignore[arg-type]
                         "_ignore_errors": False,
                         "_continue_on_error": False,

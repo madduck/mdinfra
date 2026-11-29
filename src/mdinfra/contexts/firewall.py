@@ -39,7 +39,7 @@ class Firewall(DeployContext[ManagedFile]):
     complete policy applies successfully. The deploy skips the load if the
     verified policy matches the snapshot already active on this boot. The
     service loads the last accepted complete policy, or the baseline if none
-    exists. Pyinfra logs finalisation under ``firewall``. Hosts share one
+    exists. Pyinfra logs finalisation under ``nftables``. Hosts share one
     complete-policy write operation, with per-host file lists and per-file diffs.
 
     Args:
@@ -47,6 +47,7 @@ class Firewall(DeployContext[ManagedFile]):
     """
 
     _name = "firewall"
+    _deploy_name = "nftables"
 
     def __init__(self, nftables: dict[str, Any] | None = None) -> None:
         """Initialise an empty plan from explicit firewall settings."""
@@ -150,10 +151,10 @@ class Firewall(DeployContext[ManagedFile]):
     ) -> None:
         """Register operations to run after successful complete-policy application.
 
-        The callback schedules Pyinfra operations during finalisation. Pass its
-        condition as ``_if`` to each operation. Pyinfra evaluates the condition
-        when it runs the operation. The condition is true only if the complete
-        policy loaded successfully.
+        The callback schedules Pyinfra operations under ``nftables`` during
+        finalisation. Pass its condition as ``_if`` to each operation. Pyinfra
+        evaluates the condition when it runs the operation. The condition is
+        true only if the complete policy loaded successfully.
 
         Args:
             name: Stable owner-qualified callback identifier.

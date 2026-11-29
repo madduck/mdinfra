@@ -64,13 +64,14 @@ def test_cli_orders_heterogeneous_hosts(
     assert result.returncode == 0, result.stdout + result.stderr
     output = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", result.stderr)
     outer = "configure_host | " if nested else ""
-    prefix = f"{outer}firewall | "
+    prefix = f"{outer}nftables | "
     apply = f"{prefix}Validate, apply, and select the complete firewall"
     restore = (
         f"{prefix}Restore the libvirt firewall integration after policy application"
     )
     write = f"{prefix}Write the complete firewall configuration"
     assert "Apply the baseline firewall" not in output
+    assert "firewall | " not in output
     assert apply in output
     assert restore in output
     assert output.index(apply) < output.index(restore)

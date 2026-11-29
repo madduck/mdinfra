@@ -452,7 +452,7 @@ replace or remove live sudo rules.
 `mdinfra.contexts.firewall.Firewall` collects network requirements for one host.
 Create it inside your deployment function. The context schedules the complete
 policy after the operations in the body. Pyinfra logs firewall operations as
-`firewall | Install nftables`, for example. If an enclosing deploy has a name,
+`nftables | Install nftables`, for example. If an enclosing deploy has a name,
 Pyinfra puts that name first. Operations in the body keep their own names. The
 live firewall stays in place until nftables accepts the complete policy. On a
 fresh host, keep other network protection in place until the deploy applies its
@@ -522,7 +522,7 @@ callback that schedules Pyinfra operations after the complete policy applies.
 The firewall calls `restore(policy_loaded)` while it builds the plan. Pass the
 `policy_loaded` function as `_if` to each operation in the callback. Pyinfra
 calls it at run time and skips the operation if the policy did not load. Pyinfra
-lists these operations under `firewall`.
+lists these operations under `nftables`.
 
 ```python
 from collections.abc import Callable
@@ -548,7 +548,7 @@ directories load only in the complete policy. Declare every service requirement
 on each run. Omitting a requirement removes it.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
-`firewall | Write the complete firewall configuration`. Hosts share this
+`nftables | Write the complete firewall configuration`. Hosts share this
 operation even if they request different files. Each file keeps its own content
 comparison, ownership, permissions, and `--diff` output. Dry runs render every
 file and show all file diffs. Unchanged files are not uploaded. A failed write
