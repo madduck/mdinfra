@@ -10,7 +10,7 @@ from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import operation
 from pyinfra.context import host
 from pyinfra.facts.files import Directory, File, Sha256File
-from pyinfra.operations import apt, files, systemd
+from pyinfra.operations import apt, systemd
 from pyinfra.operations import server as server_ops
 
 from ..constants import (
@@ -216,13 +216,6 @@ def _schedule_issuance(
     write_files(
         managed_files=managed_files,
         name=_("Install dehydrated scripts and configuration"),
-        _sudo=True,
-    )
-
-    files.file(
-        name=_("Remove the obsolete certificate inventory command"),
-        path="/usr/local/bin/letsencrypt-cert-info",
-        present=False,
         _sudo=True,
     )
 
