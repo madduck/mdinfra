@@ -222,12 +222,15 @@ to `issue()`. All subscribers to that certificate use the key and chain in
 name passed to `issue()`.
 
 When the context closes without an error, it installs dehydrated and `nsupdate`,
-a tool that updates DNS records. The `acmecert` account runs dehydrated. After
-each renewal run, systemd starts a separate publisher. If a key or chain
-changes, the publisher selects both files together before it reloads the
-affected services. Each active service gets at most one reload per run, even if
-it uses several changed certificates. The publisher does not start or restart
-services. If a reload fails, the publisher retries it on its next run.
+a tool that updates DNS records. The `acmecert` account runs dehydrated. The
+account’s home directory, `/var/lib/acmecert`, belongs to `root:acmecert` with
+mode `2755`. Dehydrated keeps its private files in
+`/var/lib/mdinfra/letsencrypt`. After each renewal run, systemd starts a
+separate publisher. If a key or chain changes, the publisher selects both files
+together before it reloads the affected services. Each active service gets at
+most one reload per run, even if it uses several changed certificates. The
+publisher does not start or restart services. If a reload fails, the publisher
+retries it on its next run.
 
 Pyinfra labels publisher setup `certificates` and renewal setup `letsencrypt`.
 It runs publisher setup first.
@@ -289,7 +292,7 @@ record a separate issue timestamp.
 
 The `subscribers` array lists the systemd services registered for the
 certificate with `use()`. The command reads this list from
-`/etc/letsencrypt/subscribers.json`. The array is empty if no service
+`/var/lib/acmecert/subscribers.json`. The array is empty if no service
 subscribes. It does not show whether a service is running or which certificate
 it serves.
 

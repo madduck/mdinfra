@@ -25,9 +25,10 @@ _HOOK = f"{_LIBEXEC}/dehydrated-hook"
 _DNS_WRAPPER = f"{_LIBEXEC}/nsupdate-wrapper"
 _CREDENTIALS = "/etc/dehydrated/env"
 _DOMAINS_PATH = f"{_CONFIG}/domains.txt"
-_HOME = "/var/lib/mdinfra/letsencrypt"
+_HOME = "/var/lib/acmecert"
+_STATE = "/var/lib/mdinfra/letsencrypt"
 _LOG = "/var/log/mdinfra/letsencrypt"
-_ACCOUNTS = f"{_HOME}/accounts"
+_ACCOUNTS = f"{_STATE}/accounts"
 _REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
 _QUEUE_RENEWAL = "systemctl start --no-block acmecert.service"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
@@ -117,7 +118,10 @@ def test_deploy_installs_and_queues_the_service(
         f"useradd -d {_HOME} -s /usr/sbin/nologin -g acmecert -r -M acmecert"
         in commands
     )
-    assert f"chmod 700 {_HOME}" in commands
+    assert f"chmod 2755 {_HOME}" in commands
+    assert f"chown root:acmecert {_HOME}" in commands
+    assert f"chmod 700 {_STATE}" in commands
+    assert f"chown acmecert:acmecert {_STATE}" in commands
     assert f"chown acmecert:acmecert {_LOG}" in commands
     assert f"chmod 755 {_LOG}" in commands
     assert any(
@@ -140,14 +144,15 @@ def test_deploy_installs_and_queues_the_service(
     assert deployed_files[_CREDENTIALS] == _CREDENTIALS_TEXT
     info = deployed_files[_CERT_INFO]
     assert info.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
-    assert f'ISSUED = Path("{_HOME}/certs")' in info
+    assert f'ISSUED = Path("{_STATE}/certs")' in info
     assert 'PUBLISHED = Path("/var/lib/mdinfra/certificates")' in info
-    assert 'SUBSCRIBERS = Path("/etc/letsencrypt/subscribers.json")' in info
+    assert f'SUBSCRIBERS = Path("{_HOME}/subscribers.json")' in info
+    assert all("subscribers.json" not in cmd for cmd in commands)
     assert f"chown root:root {_CERT_INFO}" in commands
     assert f"chmod 755 {_CERT_INFO}" in commands
     config = "/etc/dehydrated/conf.d/mdinfra.sh"
     assert "CONTACT_EMAIL=root@host.example.org" in deployed_files[config]
-    assert f"BASEDIR={_HOME}" in deployed_files[config]
+    assert f"BASEDIR={_STATE}" in deployed_files[config]
     assert 'ACCOUNTDIR="$BASEDIR/accounts"' in deployed_files[config]
     assert 'CERTDIR="$BASEDIR/certs"' in deployed_files[config]
     assert f'HOOK="{_LIBEXEC}/dehydrated-hook"' in deployed_files[config]
@@ -168,7 +173,7 @@ def test_deploy_installs_and_queues_the_service(
     assert f"chown root:root {_DOMAINS_PATH}" in commands
     service = deployed_files[f"{_SYSTEMD}/acmecert.service"]
     assert "User=acmecert" in service
-    assert f"WorkingDirectory={_HOME}" in service
+    assert f"WorkingDirectory={_STATE}" in service
     assert f"ExecStart={_LIBEXEC}/dehydrated-wrapper --cron" in service
     timer = deployed_files[f"{_SYSTEMD}/acmecert.timer"]
     assert "OnCalendar=daily" in timer

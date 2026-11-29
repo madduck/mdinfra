@@ -1,6 +1,6 @@
 """Schedule Let's Encrypt certificate renewal and install a local inventory."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from gettext import gettext as _
 from hashlib import sha256
 from shlex import quote
@@ -15,6 +15,7 @@ from pyinfra.operations import apt, systemd
 from pyinfra.operations import server as server_ops
 
 from ..constants import (
+    ACMECERT_HOME,
     CERTIFICATE_SUBSCRIBERS_PATH,
     LETSENCRYPT_CONFIG_PATH,
     LIBEXEC_PATH,
@@ -35,19 +36,27 @@ from ..util import ManagedFile, get_template_loader
 _DEPLOY_NAME = "letsencrypt"
 _DOMAINS = str(LETSENCRYPT_CONFIG_PATH / "domains.txt")
 _CREDENTIALS = "/etc/dehydrated/env"
-_HOME = str(STATE_PATH / "letsencrypt")
+_BASE_DIR = str(STATE_PATH / "letsencrypt")
 _LOG = str(LOG_PATH / "letsencrypt")
 _LIBEXEC = LIBEXEC_PATH / "letsencrypt"
 _HOOK = str(_LIBEXEC / "dehydrated-hook")
-CERTS_DIR = f"{_HOME}/certs"
+CERTS_DIR = f"{_BASE_DIR}/certs"
 
 
 @operation()
 def _write_without_diff(
-    *, path: str, render: Callable[[], str], group: str, mode: str, header_line: int = 0
+    *,
+    path: str,
+    render: Callable[[], str],
+    group: str,
+    mode: str,
+    comment: str | None = "# {}",
+    header_line: int = 0,
 ) -> Generator[StringCommand]:
     """Replace a file atomically without displaying its old or new contents."""
-    contents = with_managed_header(render(), insert_after_line=header_line)
+    contents = with_managed_header(
+        render(), comment=comment, insert_after_line=header_line
+    )
     current = host.get_fact(File, path=path)
     if (
         current
@@ -59,7 +68,7 @@ def _write_without_diff(
     ):
         return
 
-    # Keep the secret off the command line and protect it before publishing it.
+    # Keep contents off the command line and set permissions before replacement.
     yield StringCommand(
         f"tmp=$(mktemp {quote(path)}.XXXXXX) && "
         "trap 'rm -f -- \"$tmp\"' EXIT && "
@@ -72,7 +81,7 @@ def _write_without_diff(
 @operation()
 def _register_account() -> Generator[StringCommand]:
     """Register the account unless the accounts directory exists."""
-    if not host.get_fact(Directory, path=f"{_HOME}/accounts"):
+    if not host.get_fact(Directory, path=f"{_BASE_DIR}/accounts"):
         yield StringCommand(
             f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms",
             _sudo_user="acmecert",
@@ -125,20 +134,22 @@ def _schedule_issuance(
     domains: list[str | list[str]],
     hash_algo: str,
     immediate: bool,
+    subscribers: Mapping[str, set[str]] | None = None,
 ) -> None:
-    """Schedule issuance in the caller's deploy scope."""
+    """Schedule issuance and, when supplied, install the subscriber inventory."""
     server_ops.group(
         name=_("Create the certificate renewal group"),
         group="acmecert",
         system=True,
         _sudo=True,
     )
+    ensure_directory(str(ACMECERT_HOME), group="acmecert", mode="2755")
     # Pyinfra's shell argument sets the login shell. It does not run commands.
     server_ops.user(  # nosec B604
         name=_("Create the certificate renewal account"),
         user="acmecert",
         group="acmecert",
-        home=_HOME,
+        home=str(ACMECERT_HOME),
         ensure_home=False,
         shell="/usr/sbin/nologin",
         system=True,
@@ -146,7 +157,7 @@ def _schedule_issuance(
     )
     for path in (STATE_PATH, LOG_PATH, LIBEXEC_PATH):
         ensure_directory(str(path))
-    ensure_directory(_HOME, user="acmecert", group="acmecert", mode="0700")
+    ensure_directory(_BASE_DIR, user="acmecert", group="acmecert", mode="0700")
     ensure_directory(_LOG, user="acmecert", group="acmecert")
     apt.packages(
         name=_("Install dehydrated, DNS tools and the certificate parser"),
@@ -155,6 +166,27 @@ def _schedule_issuance(
     )
     ensure_directory(str(_LIBEXEC))
     ensure_directory(str(LETSENCRYPT_CONFIG_PATH))
+
+    env = Environment(  # nosec B701
+        loader=get_template_loader(), autoescape=False, keep_trailing_newline=True
+    )
+    if subscribers is not None:
+        records = {name: sorted(units) for name, units in subscribers.items()}
+
+        def render_subscribers() -> str:
+            return env.get_template("letsencrypt/subscribers.json.j2").render(
+                subscribers=records
+            )
+
+        _write_without_diff(
+            path=str(CERTIFICATE_SUBSCRIBERS_PATH),
+            render=render_subscribers,
+            group="root",
+            mode="0644",
+            comment=None,
+            name=_("Install the certificate subscriber inventory"),
+            _sudo=True,
+        )
 
     def render_credentials() -> str:
         values = {
@@ -227,7 +259,7 @@ def _schedule_issuance(
                 {
                     "contact_email": quote(f"root@{fqdn}"),
                     "domains_path": _DOMAINS,
-                    "base_dir": _HOME,
+                    "base_dir": _BASE_DIR,
                     "hook_path": _HOOK,
                 },
                 "0644",
@@ -243,10 +275,6 @@ def _schedule_issuance(
     )
 
     def render_dns_hook() -> str:
-        # Quote values for the shell rather than escaping them for HTML.
-        env = Environment(  # nosec B701
-            loader=get_template_loader(), autoescape=False, keep_trailing_newline=True
-        )
         return env.get_template("letsencrypt/dehydrated-hook.j2").render(
             env_path=_CREDENTIALS,
         )
@@ -271,7 +299,7 @@ def _schedule_issuance(
         ManagedFile(
             f"/etc/systemd/system/{unit}",
             f"letsencrypt/{unit}.j2",
-            {"base_dir": _HOME, "wrapper_path": _LIBEXEC / "dehydrated-wrapper"},
+            {"base_dir": _BASE_DIR, "wrapper_path": _LIBEXEC / "dehydrated-wrapper"},
             "0644",
             "root",
             "root",

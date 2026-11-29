@@ -5,15 +5,18 @@ from grp import getgrgid
 from io import IOBase
 from os import getgid
 from pathlib import Path
+from shlex import quote
 from subprocess import CompletedProcess, run  # nosec B404
 from typing import Any, cast
 
 import pytest
+from pyinfra.api.command import StringCommand
 from pyinfra.api.deploy import add_deploy, deploy
 from pyinfra.api.host import Host
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
+from pyinfra.connectors.util import CommandOutput
 
 from mdinfra.contexts.certificates import Certificates
 
@@ -26,7 +29,8 @@ _POSTFIX = "postfix@main.service"
 _ACCOUNT = "acmecert.service"
 _PUBLISH = "acmecert-publish.service"
 _SCRIPT = "/usr/local/libexec/mdinfra/certificates/publish"
-_SUBSCRIBERS = "/etc/letsencrypt/subscribers.json"
+_HOME = "/var/lib/acmecert"
+_SUBSCRIBERS = f"{_HOME}/subscribers.json"
 _DATA = "/var/lib/mdinfra/certificates"
 _SYSTEMD = "/etc/systemd/system"
 RESPONSES = {
@@ -52,6 +56,7 @@ def uploads(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """Capture the files uploaded to the fake host."""
     uploads: dict[str, str] = {}
     put_file = FakeConnector.put_file
+    run_shell_command = FakeConnector.run_shell_command
 
     def upload(
         connector: FakeConnector, source: str | IOBase, dest: str, **kwargs: Any
@@ -62,7 +67,16 @@ def uploads(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         assert kwargs["_sudo"] is True
         return put_file(connector, source, dest, **kwargs)
 
+    def run_command(
+        connector: FakeConnector, command: str | StringCommand, **kwargs: Any
+    ) -> tuple[bool, CommandOutput]:
+        if str(command).endswith(f'mv -fT -- "$tmp" {_SUBSCRIBERS}'):
+            uploads[_SUBSCRIBERS] = kwargs["_stdin"]
+            assert kwargs["_sudo"] is True
+        return run_shell_command(connector, command, **kwargs)
+
     monkeypatch.setattr(FakeConnector, "put_file", upload)
+    monkeypatch.setattr(FakeConnector, "run_shell_command", run_command)
     return uploads
 
 
@@ -115,14 +129,47 @@ def test_context_installs_publication_before_queuing_renewal(
         _MAIL: [_NGINX, _POSTFIX],
     }
     commands = cast(FakeConnector, host.connector).executed_commands
-    assert commands.index("mkdir -p /etc/letsencrypt") < commands.index(
-        f"chmod 644 {_SUBSCRIBERS}"
+    install_metadata = next(
+        cmd for cmd in commands if cmd.endswith(f'mv -fT -- "$tmp" {_SUBSCRIBERS}')
     )
-    assert all("/etc/mdinfra" not in cmd for cmd in commands)
-    assert f"chown root:root {_SUBSCRIBERS}" in commands
+    assert 'chgrp root "$tmp" && chmod 0644 "$tmp"' in install_metadata
     queue = commands.index(f"systemctl start --no-block {_ACCOUNT}")
+    assert commands.index(f"chown root:acmecert {_HOME}") < commands.index(
+        install_metadata
+    )
+    assert commands.index(install_metadata) < queue
+    assert "/etc/letsencrypt/subscribers.json" not in installed
+    assert all("/etc/mdinfra" not in cmd for cmd in commands)
     assert commands.index(f"chmod 755 {_SCRIPT}") < queue
     assert commands.index("systemctl daemon-reload") < queue
+
+
+def test_inventory_replaces_a_symlink_without_writing_through_it(
+    installed: dict[str, str], host: Host, tmp_path: Path
+) -> None:
+    """Do not trust a file left in a previously writable home directory."""
+    target = tmp_path / "other-file"
+    target.write_text("keep this file", encoding="utf-8")
+    metadata = tmp_path / "subscribers.json"
+    metadata.symlink_to(target)
+    commands = cast(FakeConnector, host.connector).executed_commands
+    write = next(
+        cmd for cmd in commands if cmd.endswith(f'mv -fT -- "$tmp" {_SUBSCRIBERS}')
+    )
+    group = quote(getgrgid(getgid()).gr_name)
+    local_write = write.replace(_SUBSCRIBERS, quote(str(metadata))).replace(
+        "chgrp root ", f"chgrp {group} "
+    )
+    run(  # nosec B603, B607
+        ["sh", "-c", local_write],
+        input=installed[_SUBSCRIBERS],
+        text=True,
+        check=True,
+        timeout=5,
+    )
+    assert not metadata.is_symlink()
+    assert metadata.read_text(encoding="utf-8") == installed[_SUBSCRIBERS]
+    assert target.read_text(encoding="utf-8") == "keep this file"
 
 
 def test_context_can_wait_for_the_timer(state: State, host: Host) -> None:

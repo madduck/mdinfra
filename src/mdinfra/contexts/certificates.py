@@ -6,12 +6,7 @@ from gettext import gettext as _
 from shlex import join
 from typing import Self
 
-from ..constants import (
-    CERTIFICATE_SUBSCRIBERS_PATH,
-    LETSENCRYPT_CONFIG_PATH,
-    LIBEXEC_PATH,
-    PUBLISHED_CERTIFICATES_PATH,
-)
+from ..constants import LIBEXEC_PATH, PUBLISHED_CERTIFICATES_PATH
 from ..deploys import letsencrypt
 from ..operations.files import ensure_directory, write_files, write_template
 from ..operations.systemd import reload_if_changed
@@ -142,7 +137,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         return Certificate.for_name(name)
 
     def _finalise(self) -> None:
-        for path in (LETSENCRYPT_CONFIG_PATH, _LIBEXEC, _DROP_IN):
+        for path in (_LIBEXEC, _DROP_IN):
             ensure_directory(str(path))
 
         def publisher_files() -> tuple[ManagedFile, ...]:
@@ -168,21 +163,12 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                     "root",
                     insert_after_line=1,
                 ),
-                ManagedFile(
-                    str(CERTIFICATE_SUBSCRIBERS_PATH),
-                    "letsencrypt/subscribers.json.j2",
-                    {"subscribers": subscribers},
-                    "0644",
-                    "root",
-                    "root",
-                    comment=None,
-                ),
             )
 
         write_files(
             managed_files=publisher_files,
             trim=True,
-            name=_("Install the certificate publisher and its subscriptions"),
+            name=_("Install the certificate publisher"),
             _sudo=True,
         )
         publisher, hook = (
@@ -227,4 +213,5 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                     for name, (alternatives, _) in self._fragments.items()
                 ],
                 immediate=self._immediate,
+                subscribers=self._subscribers,
             )
