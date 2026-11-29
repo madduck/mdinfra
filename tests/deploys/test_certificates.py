@@ -8,7 +8,7 @@ from subprocess import CompletedProcess, run  # nosec B404
 from typing import Any, cast
 
 import pytest
-from pyinfra.api.deploy import add_deploy
+from pyinfra.api.deploy import add_deploy, deploy
 from pyinfra.api.host import Host
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
@@ -120,6 +120,36 @@ def test_context_can_wait_for_the_timer(state: State, host: Host) -> None:
     commands = cast(FakeConnector, host.connector).executed_commands
     assert f"systemctl start --no-block {_ACCOUNT}" not in commands
     assert "systemctl start acmecert.timer" in commands
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_context_labels_publication_and_renewal_separately(
+    state: State, host: Host, caplog: pytest.LogCaptureFixture, nested: bool
+) -> None:
+    """Keep the outer deploy label and schedule publication before renewal."""
+
+    def configure() -> None:
+        with _certificates() as certs:
+            certs.issue(_WEB)
+            certs.use(_WEB, service=_NGINX)
+
+    if nested:
+        add_deploy(state, deploy(name="configure_host")(configure), _if=lambda: False)
+    else:
+        add_deploy(state, configure)
+    run_ops(state)
+
+    headings = [msg for msg in caplog.messages if "Starting operation:" in msg]
+    outer = "configure_host | " if nested else ""
+    publish = f"{outer}certificates | Install the certificate publisher"
+    renew = f"{outer}letsencrypt | Create the certificate renewal group"
+    assert all("certificates | letsencrypt |" not in msg for msg in headings)
+    publish_indices = [i for i, msg in enumerate(headings) if publish in msg]
+    renewal_indices = [i for i, msg in enumerate(headings) if renew in msg]
+    assert len(publish_indices) == len(renewal_indices) == 1
+    assert publish_indices[0] < renewal_indices[0]
+    commands = cast(FakeConnector, host.connector).executed_commands
+    assert f"systemctl start --no-block {_ACCOUNT}" in commands
 
 
 def test_context_rejects_ambiguous_or_unsafe_subscriptions(state: State) -> None:

@@ -1,6 +1,7 @@
 """Shared lifecycle for host-local deployment plans."""
 
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager
 from gettext import gettext as _
 from types import TracebackType
 from typing import Self
@@ -58,20 +59,28 @@ class DeployContext[Fragment](ABC):
         self._closed = True
         try:
             if exc_type is None:
-                # Do not inherit deployment-wide conditions or ignore failures.
-                with self._host.deploy(
-                    name=self._deploy_name,
-                    kwargs={  # type: ignore[arg-type]
-                        "_ignore_errors": False,
-                        "_continue_on_error": False,
-                        "_if": [],
-                    },
-                    data={},
-                    in_deploy=False,
-                ):
-                    self._finalise()
+                self._schedule()
         finally:
             setattr(self._host.data, self._active_key, False)
+
+    def _schedule(self) -> None:
+        with self._deploy_scope(self._deploy_name):
+            self._finalise()
+
+    def _deploy_scope(
+        self, name: str, *, in_deploy: bool = False
+    ) -> AbstractContextManager[None]:
+        # Do not inherit deployment-wide conditions or ignore failures.
+        return self._host.deploy(
+            name=name,
+            kwargs={  # type: ignore[arg-type]
+                "_ignore_errors": False,
+                "_continue_on_error": False,
+                "_if": [],
+            },
+            data={},
+            in_deploy=in_deploy,
+        )
 
     def _require_open(self) -> None:
         if not self._entered or self._closed:

@@ -51,7 +51,12 @@ class Certificate:
 
 
 class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
-    """Issue certificates with dehydrated and notify subscribed services."""
+    """
+    Issue certificates with dehydrated and notify subscribed services.
+
+    Schedule publisher setup under ``certificates`` before renewal setup under
+    ``letsencrypt``.
+    """
 
     _name = "certificates"
 
@@ -188,14 +193,18 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         reload_if_changed(
             publisher, hook, name=_("Load the certificate publisher units")
         )
-        letsencrypt.ensure(
-            server=self._server,
-            zone=self._zone,
-            tsig_key=self._tsig_key,
-            hash_algo=self._hash_algo,
-            domains=[
-                [name, *alternatives]
-                for name, (alternatives, _) in self._fragments.items()
-            ],
-            immediate=self._immediate,
-        )
+
+    def _schedule(self) -> None:
+        super()._schedule()
+        with self._deploy_scope(letsencrypt._DEPLOY_NAME, in_deploy=True):
+            letsencrypt._schedule_issuance(
+                server=self._server,
+                zone=self._zone,
+                tsig_key=self._tsig_key,
+                hash_algo=self._hash_algo,
+                domains=[
+                    [name, *alternatives]
+                    for name, (alternatives, _) in self._fragments.items()
+                ],
+                immediate=self._immediate,
+            )

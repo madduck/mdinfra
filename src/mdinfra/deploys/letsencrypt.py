@@ -24,6 +24,7 @@ from ..operations.files import (
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
+_DEPLOY_NAME = "letsencrypt"
 _CONFIG = CONFIG_PATH / "letsencrypt"
 _ENV = _CONFIG / "env"
 _HOME = str(STATE_PATH / "letsencrypt")
@@ -67,7 +68,7 @@ def _register_account() -> Generator[StringCommand]:
         )
 
 
-@deploy(name="letsencrypt")
+@deploy(name=_DEPLOY_NAME)
 def ensure(
     *,
     server: str,
@@ -94,6 +95,26 @@ def ensure(
         hash_algo: Hash algorithm for signing DNS updates.
         immediate: Queue a renewal before installing the daily timer.
     """
+    _schedule_issuance(
+        server=server,
+        zone=zone,
+        tsig_key=tsig_key,
+        domains=domains,
+        hash_algo=hash_algo,
+        immediate=immediate,
+    )
+
+
+def _schedule_issuance(
+    *,
+    server: str,
+    zone: str,
+    tsig_key: str,
+    domains: list[str | list[str]],
+    hash_algo: str,
+    immediate: bool,
+) -> None:
+    """Schedule issuance in the caller's deploy scope."""
     server_ops.group(
         name=_("Create the certificate renewal group"),
         group="acmecert",

@@ -228,6 +228,9 @@ affected services. Each active service gets at most one reload per run, even if
 it uses several changed certificates. The publisher does not start or restart
 services. If a reload fails, the publisher retries it on its next run.
 
+Pyinfra labels publisher setup `certificates` and renewal setup `letsencrypt`.
+It runs publisher setup first.
+
 Pass the DNS update server as `server`. To specify a port, add a space and the
 port number after the server name. Pass the update zone as `zone`. The TSIG key
 name must match the zone. TSIG is the method that signs the DNS updates. Get the
