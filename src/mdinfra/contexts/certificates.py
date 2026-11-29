@@ -6,7 +6,12 @@ from gettext import gettext as _
 from shlex import join
 from typing import Self
 
-from ..constants import LIBEXEC_PATH, PUBLISHED_CERTIFICATES_PATH
+from ..constants import (
+    CERTIFICATE_SUBSCRIBERS_PATH,
+    CONFIG_PATH,
+    LIBEXEC_PATH,
+    PUBLISHED_CERTIFICATES_PATH,
+)
 from ..deploys import letsencrypt
 from ..operations.files import ensure_directory, write_files, write_template
 from ..operations.systemd import reload_if_changed
@@ -54,7 +59,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
     Issue and publish certificates, then notify subscribed services.
 
     Schedule publisher setup under ``certificates`` before renewal setup under
-    ``letsencrypt``.
+    ``letsencrypt``. Install the configured subscribers for the local inventory.
     """
 
     _name = "certificates"
@@ -137,15 +142,23 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         return Certificate.for_name(name)
 
     def _finalise(self) -> None:
-        ensure_directory(str(_LIBEXEC))
-        ensure_directory(_DROP_IN)
+        for path in (
+            CONFIG_PATH,
+            CERTIFICATE_SUBSCRIBERS_PATH.parent,
+            _LIBEXEC,
+            _DROP_IN,
+        ):
+            ensure_directory(str(path))
 
         def publisher_files() -> tuple[ManagedFile, ...]:
+            subscribers = {
+                name: sorted(units) for name, units in self._subscribers.items()
+            }
             certificates = [
-                join((name, group, *sorted(self._subscribers.get(name, ()))))
+                join((name, group, *subscribers.get(name, [])))
                 for name, (_, group) in sorted(self._fragments.items())
             ]
-            services = {unit for units in self._subscribers.values() for unit in units}
+            services = {unit for units in subscribers.values() for unit in units}
             return (
                 ManagedFile(
                     _PUBLISHER,
@@ -159,6 +172,15 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                     "root",
                     "root",
                     insert_after_line=1,
+                ),
+                ManagedFile(
+                    str(CERTIFICATE_SUBSCRIBERS_PATH),
+                    "letsencrypt/subscribers.json.j2",
+                    {"subscribers": subscribers},
+                    "0644",
+                    "root",
+                    "root",
+                    comment=None,
                 ),
             )
 

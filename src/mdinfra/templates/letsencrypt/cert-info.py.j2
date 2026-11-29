@@ -4,6 +4,7 @@
 import json
 import sys
 from collections.abc import Iterator
+from contextlib import suppress
 from datetime import timezone
 from gettext import gettext as _
 from pathlib import Path
@@ -13,6 +14,7 @@ from cryptography.x509.oid import NameOID
 
 ISSUED = Path({{ issued_dir | tojson }})
 PUBLISHED = Path({{ published_dir | tojson }})
+SUBSCRIBERS = Path({{ subscribers_path | tojson }})
 
 
 def _certificate_info(directory: Path) -> dict[str, object] | None:
@@ -64,7 +66,9 @@ def _certificate_info(directory: Path) -> dict[str, object] | None:
     }
 
 
-def _inventory(root: Path, store: str) -> Iterator[dict[str, object]]:
+def _inventory(
+    root: Path, store: str, subscribers: dict[str, list[str]]
+) -> Iterator[dict[str, object]]:
     try:
         directories = sorted(root.iterdir())
     except (FileNotFoundError, PermissionError):
@@ -79,14 +83,22 @@ def _inventory(root: Path, store: str) -> Iterator[dict[str, object]]:
         except PermissionError:
             continue
         if info is not None:
-            yield {"name": directory.name, "store": store, **info}
+            yield {
+                "name": directory.name,
+                "store": store,
+                "subscribers": subscribers.get(directory.name, []),
+                **info,
+            }
 
 
 def _main() -> int:
+    subscribers: dict[str, list[str]] = {}
     try:
+        with suppress(FileNotFoundError):
+            subscribers = json.loads(SUBSCRIBERS.read_text(encoding="utf-8"))
         certificates = [
-            *_inventory(ISSUED, "issued"),
-            *_inventory(PUBLISHED, "published"),
+            *_inventory(ISSUED, "issued", subscribers),
+            *_inventory(PUBLISHED, "published", subscribers),
         ]
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)

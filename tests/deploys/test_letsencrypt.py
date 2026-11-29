@@ -141,6 +141,7 @@ def test_deploy_installs_and_queues_the_service(
     assert info.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
     assert f'ISSUED = Path("{_HOME}/certs")' in info
     assert 'PUBLISHED = Path("/var/lib/mdinfra/certificates")' in info
+    assert 'SUBSCRIBERS = Path("/etc/mdinfra/certificates/subscribers.json")' in info
     assert f"chown root:root {_CERT_INFO}" in commands
     assert commands.index(f"chmod 755 {_CERT_INFO}") < commands.index(
         f"rm -f {_PREVIOUS_CERT_INFO}"

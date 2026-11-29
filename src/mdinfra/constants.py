@@ -9,3 +9,4 @@ LOG_PATH = Path("/var/log") / PROJECT_NAME
 RUNTIME_PATH = Path("/run") / PROJECT_NAME
 STATE_PATH = Path("/var/lib") / PROJECT_NAME
 PUBLISHED_CERTIFICATES_PATH = STATE_PATH / "certificates"
+CERTIFICATE_SUBSCRIBERS_PATH = CONFIG_PATH / "certificates" / "subscribers.json"

@@ -1,5 +1,6 @@
 """Test certificate subscriptions and the Debian publication service."""
 
+import json
 from grp import getgrgid
 from io import IOBase
 from os import getgid
@@ -25,6 +26,7 @@ _POSTFIX = "postfix@main.service"
 _ACCOUNT = "acmecert.service"
 _PUBLISH = "acmecert-publish.service"
 _SCRIPT = "/usr/local/libexec/mdinfra/certificates/publish"
+_SUBSCRIBERS = "/etc/mdinfra/certificates/subscribers.json"
 _DATA = "/var/lib/mdinfra/certificates"
 _SYSTEMD = "/etc/systemd/system"
 RESPONSES = {
@@ -108,7 +110,13 @@ def test_context_installs_publication_before_queuing_renewal(
     assert f"ExecStart={_SCRIPT}" in unit
     assert installed[_SCRIPT].startswith("#!/bin/sh\n# Managed by mdinfra\n")
     assert "StateDirectory=mdinfra/certificates" in unit
+    assert json.loads(installed[_SUBSCRIBERS]) == {
+        _WEB: [_DOVECOT, _NGINX],
+        _MAIL: [_NGINX, _POSTFIX],
+    }
     commands = cast(FakeConnector, host.connector).executed_commands
+    assert f"chmod 644 {_SUBSCRIBERS}" in commands
+    assert f"chown root:root {_SUBSCRIBERS}" in commands
     queue = commands.index(f"systemctl start --no-block {_ACCOUNT}")
     assert commands.index(f"chmod 755 {_SCRIPT}") < queue
     assert commands.index("systemctl daemon-reload") < queue

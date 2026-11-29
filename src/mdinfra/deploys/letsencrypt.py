@@ -14,6 +14,7 @@ from pyinfra.operations import apt, files, systemd
 from pyinfra.operations import server as server_ops
 
 from ..constants import (
+    CERTIFICATE_SUBSCRIBERS_PATH,
     CONFIG_PATH,
     LIBEXEC_PATH,
     LOG_PATH,
@@ -177,6 +178,7 @@ def _schedule_issuance(
                 {
                     "issued_dir": CERTS_DIR,
                     "published_dir": str(PUBLISHED_CERTIFICATES_PATH),
+                    "subscribers_path": str(CERTIFICATE_SUBSCRIBERS_PATH),
                 },
                 "0755",
                 "root",

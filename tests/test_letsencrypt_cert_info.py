@@ -58,6 +58,7 @@ def script(tmp_path: Path) -> Path:
         template_env.get_template("letsencrypt/cert-info.py.j2").render(
             issued_dir=str(tmp_path / "issued"),
             published_dir=str(tmp_path / "published"),
+            subscribers_path=str(tmp_path / "subscribers.json"),
         ),
         encoding="utf-8",
     )
@@ -105,11 +106,17 @@ def test_reports_issued_and_published_copies(script: Path) -> None:
     (stale / "fullchain.pem").write_bytes(leaf)
     current = pub / "current"
     current.symlink_to(active.name)
+    subscribers = ["dovecot.service", "nginx.service"]
+    (script.parent / "subscribers.json").write_text(
+        json.dumps({_WEB: subscribers, "other.example.org": ["postfix.service"]}),
+        encoding="utf-8",
+    )
 
     assert _list(script) == [
         {
             "name": _WEB,
             "store": "issued",
+            "subscribers": subscribers,
             "paths": {
                 name: str(issued / f"{name}.pem")
                 for name in ("cert", "chain", "fullchain", "privkey")
@@ -122,6 +129,7 @@ def test_reports_issued_and_published_copies(script: Path) -> None:
         {
             "name": _WEB,
             "store": "published",
+            "subscribers": subscribers,
             "paths": {
                 name: str(current / f"{name}.pem") for name in ("fullchain", "privkey")
             },
@@ -150,6 +158,11 @@ def test_skips_permission_denied(
     for certificate in (visible, restricted):
         certificate.parent.mkdir(parents=True)
         certificate.write_bytes(_certificate(_WEB))
+    subscribers = ["nginx.service"] if deny_store else []
+    if deny_store:
+        (script.parent / "subscribers.json").write_text(
+            json.dumps({_WEB: subscribers}), encoding="utf-8"
+        )
 
     iterdir = Path.iterdir
     read_bytes = Path.read_bytes
@@ -176,6 +189,7 @@ def test_skips_permission_denied(
         {
             "name": _WEB,
             "store": "published",
+            "subscribers": subscribers,
             "paths": {"fullchain": str(visible)},
             "cn": _WEB,
             "subject_alt_names": [],

@@ -286,6 +286,10 @@ Subject Alternative Name extension. `not_before` and `not_after` give the start
 and end of the certificate’s validity in ISO 8601 UTC. The certificate does not
 record a separate issue timestamp.
 
+The `subscribers` array lists the systemd services registered for the
+certificate with `use()`. It is empty if no service subscribes. It does not show
+whether a service is running or which certificate it currently serves.
+
 ### Postfix Submission client
 
 Call `mdinfra.deploys.postfix.client()` on Debian hosts that send mail through a
