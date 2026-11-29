@@ -65,17 +65,18 @@ def test_batch_writes_only_a_changed_last_file() -> None:
         first = _state()
         add_deploy(first, deploy)
         run_ops(first)
-        expected = uploaded["/etc/nftables/ruleset.nft"]
+        path = "/etc/mdinfra/nftables/ruleset.nft"
+        expected = uploaded[path]
         contents = uploaded.copy()
-        contents["/etc/nftables/ruleset.nft"] = "# old wrapper\n"
+        contents[path] = "# old wrapper\n"
         second = _state(contents=contents)
         uploaded.clear()
         add_deploy(second, deploy)
         run_ops(second)
-    assert uploaded == {"/etc/nftables/ruleset.nft": expected}
+    assert uploaded == {path: expected}
     commands = _commands(second)
-    assert "chmod 660 /etc/nftables/ruleset.nft" in commands
-    assert "chown root:adm /etc/nftables/ruleset.nft" in commands
+    assert f"chmod 660 {path}" in commands
+    assert f"chown root:adm {path}" in commands
     assert commands.count(f"{POLICY_TOOL} publish") == 1
     assert "systemctl daemon-reload" not in commands
 

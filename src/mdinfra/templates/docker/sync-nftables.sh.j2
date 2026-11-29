@@ -20,7 +20,7 @@ if [ "${1:-}" = watch ]; then
 fi
 
 # Do not overlap a policy reload's refresh with an event-driven refresh.
-exec 9>/run/mdinfra-docker-nftables.lock
+exec 9>{{ shell_quote(lock_path | string) }}
 flock -x 9
 
 table={{ shell_quote(table_name) }}

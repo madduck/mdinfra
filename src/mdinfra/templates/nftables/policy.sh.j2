@@ -3,9 +3,9 @@
 set -eu
 umask 077
 
-source=/etc/nftables
-state=/var/lib/mdinfra-nftables
-runtime=/run/nftables
+source={{ source_dir }}
+state={{ state_dir }}
+runtime={{ runtime_dir }}
 nft=/usr/sbin/nft
 current=$state/current
 active=$runtime/active.nft

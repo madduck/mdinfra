@@ -135,6 +135,11 @@ into one operation.
 
 ## Deployments
 
+mdinfra groups its own files under `/etc/mdinfra`, `/usr/local/libexec/mdinfra`,
+`/var/lib/mdinfra`, `/var/log/mdinfra`, `/var/cache/mdinfra`, and
+`/run/mdinfra`. It installs systemd units and service hooks where the host
+services look for them.
+
 The `mdinfra.deploys` package groups operations into deployments. A deployment
 prepares a host for a specific purpose. Deployments take configuration as
 function arguments. They do not read `host.data`. For a dictionary argument,
@@ -201,7 +206,9 @@ without a subscription, call `Certificate.for_name()` with the primary name. For
 an additional name on a certificate, you can use a wildcard such as
 `*.example.org`. By default, the published key belongs to `root` and the `root`
 group. For a service that runs without root, pass its existing group as `group`
-to `issue()`. All subscribers to that certificate use the same key and chain.
+to `issue()`. All subscribers to that certificate use the key and chain in
+`/var/lib/mdinfra/certificates/<name>/current`. Here, `<name>` is the primary
+name passed to `issue()`.
 
 When the context closes without an error, it installs dehydrated and `nsupdate`,
 a tool that updates DNS records. The `acmecert` account runs dehydrated. After
@@ -216,16 +223,18 @@ port number after the server name. Pass the update zone as `zone`. The TSIG key
 name must match the zone. TSIG is the method that signs the DNS updates. Get the
 Base64-encoded `tsig_key` from your secret store. Pass `hash_algo` if the key
 uses an algorithm other than `hmac-sha512`. The deploy writes these values to
-`/etc/dehydrated/env` as `root:acmecert` with mode `0640`.
+`/etc/mdinfra/letsencrypt/env` as `root:acmecert` with mode `0640`. The domain
+list is in `/etc/mdinfra/letsencrypt/domains.txt`.
 
 For each name, point its `_acme-challenge` CNAME to `<name>.<zone>.`. For
 example, point `_acme-challenge.www.example.org.` to
 `www.example.org.validation.example.org.`. The CNAME points the validation
 request to a record that `acmecert` can update.
 
-If `/var/lib/acmecerts/accounts` does not exist as a directory, the deploy runs
-`dehydrated --register --accept-terms` as `acmecert` before it installs the
-timer. This command accepts the certificate authority’s terms on your behalf.
+If `/var/lib/mdinfra/letsencrypt/accounts` does not exist as a directory, the
+deploy runs `dehydrated --register --accept-terms` as `acmecert` before it
+installs the timer. This command accepts the certificate authority’s terms on
+your behalf.
 
 By default (`immediate=True`), the deploy queues a renewal in the background
 before it installs `acmecert.timer`. Pass `immediate=False` to skip that renewal
@@ -522,11 +531,11 @@ def restore(policy_loaded: Callable[[], bool]) -> None:
 Repeating the same name and callback has no effect. A different callback under
 the same name fails.
 
-The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
-to list the directory and remove files that the complete plan does not use. Put
-manually maintained rules in `/etc/nftables/local.d`. Both directories load only
-in the complete policy. Declare every service requirement on each run. Omitting
-a requirement removes it.
+The context owns every `*.nft` file in `/etc/mdinfra/nftables/include.d`. It
+uses `sudo` to list the directory and remove files that the complete plan does
+not use. Put manually maintained rules in `/etc/mdinfra/nftables/local.d`. Both
+directories load only in the complete policy. Declare every service requirement
+on each run. Omitting a requirement removes it.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
 `firewall | Write the complete firewall configuration`. Hosts share this
@@ -537,8 +546,9 @@ stops the batch and prevents complete-policy application and callbacks. Earlier
 writes remain on disk. Baseline and service-unit writes remain separate from
 this batch, as do policy validation and application.
 
-The editable configuration defines the scaffold in `/etc/nftables/baseline.nft`.
-With default settings, `/etc/nftables/ruleset.nft` contains only these includes:
+The editable configuration defines the scaffold in
+`/etc/mdinfra/nftables/baseline.nft`. With default settings,
+`/etc/mdinfra/nftables/ruleset.nft` contains only these includes:
 
 ```nft
 include "./baseline.nft"
@@ -552,10 +562,10 @@ management and outgoing defaults follow the extension chains, so they do not
 bypass SSH source tracking or explicit service rules.
 
 At the end, the deploy copies the complete policy and its include directories to
-a private snapshot under `/var/lib/mdinfra-nftables`. The deploy runs
+a private snapshot under `/var/lib/mdinfra/nftables`. The deploy runs
 `nft --check` on the copy before it applies the policy in one nftables
 transaction. After a successful load, it points
-`/var/lib/mdinfra-nftables/current` to that snapshot.
+`/var/lib/mdinfra/nftables/current` to that snapshot.
 
 The deploy skips the load if the verified files match the last applied snapshot
 and the managed table still exists. The comparison includes both rule
@@ -732,7 +742,9 @@ forwarding rules can still drop that traffic.
 
 The `docker-nftables-sync.service` unit updates the set when Docker creates or
 removes a bridge network. It also restores the set after the deploy applies the
-firewall and after `nftables.service` reloads or restarts.
+firewall and after `nftables.service` reloads or restarts. The unit runs
+`/usr/local/libexec/mdinfra/docker/sync-nftables` and keeps its lock file in
+`/run/mdinfra/docker`.
 
 The default, `enforce_entire_ruleset=False`, preserves Docker’s rules. If you
 set `enforce_entire_ruleset=True`, nftables deletes Docker’s tables when it
@@ -775,10 +787,11 @@ The libvirt deployment owns five integration templates under
 - `integration-with-nft.sh.j2` installs
   `/etc/libvirt/hooks/network.d/integration-with-nft`.
 - `integrate-with-libvirt.nft.j2` installs
-  `/etc/nftables/include.d/20-libvirt.nft`.
+  `/etc/mdinfra/nftables/include.d/20-libvirt.nft`.
 - `run-before-libvirtd.conf.j2` installs
   `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf`.
-- `restore-nftables.sh.j2` installs `/usr/local/sbin/restore-nftables`.
+- `restore-nftables.sh.j2` installs
+  `/usr/local/libexec/mdinfra/libvirt/restore-nftables`.
 - `libvirt-nftables-restore.service.j2` installs
   `/etc/systemd/system/libvirt-nftables-restore.service`.
 
@@ -796,7 +809,7 @@ example, use `bind-interfaces` and `interface=lo` for a host-only resolver. Keep
 `servers-file` free for this deployment. dnsmasq allows only one such setting.
 
 When a network starts, `forward-dns.py` writes
-`/etc/dnsmasq.d/.mdinfra-libvirt-<network>.conf`. The rule forwards the DNS zone
+`/run/mdinfra/libvirt/network-<network>.conf`. The rule forwards the DNS zone
 named after the network to libvirt’s DNS listener on the bridge address. The
 network name must be a valid DNS name. For local records, set the network’s
 libvirt `<domain>` to the same name. Set `localOnly="yes"` to stop libvirt from
@@ -809,18 +822,18 @@ acquire a lease. The hook writes no rule if it finds no DNS address. The host
 must be able to reach the DNS server through its existing network configuration.
 
 The hook removes the rule when the network stops. It combines the active rules
-in `.mdinfra-libvirt.servers` and reloads the running host dnsmasq when the list
-changes. If the `servers-file` setting changes while the service runs, the
+in `/run/mdinfra/libvirt/servers` and reloads the running host dnsmasq when the
+list changes. If the `servers-file` setting changes while the service runs, the
 deployment tests the main configuration and drop-ins with `dnsmasq --test`. If
 the test passes, the deployment restarts the service. At boot,
-`systemd-tmpfiles` removes the old rules and clears the list. The hook applies
-only to network events. It does not scan networks that are already active.
+`systemd-tmpfiles` creates an empty list. The hook applies only to network
+events. It does not scan networks that are already active.
 
 #### Configure guest defaults and firewall integration
 
 The deployment adds a managed block at the top of `/etc/default/libvirt-guests`
-to source `/etc/default/libvirt-guests.local`. It preserves the rest of the main
-file. Assignments later in the main file take precedence over the local
+to source `/etc/mdinfra/libvirt/libvirt-guests.local`. It preserves the rest of
+the main file. Assignments later in the main file take precedence over the local
 defaults.
 
 Set `libvirt.libvirt-guests.defaults` to a mapping of shell variable names to
@@ -904,8 +917,8 @@ A direct load with `nft -f` does not trigger bridge restoration. After such a
 load, run `systemctl restart libvirt-nftables-restore.service` to restore the
 bridges. A failed daemon restart or query marks the restoration service as
 failed. The network helper logs nft failures without blocking libvirt. Running
-`/usr/local/sbin/restore-nftables` alone restores only `libvirt_ifaces`, not
-libvirt’s own firewall tables.
+`/usr/local/libexec/mdinfra/libvirt/restore-nftables` alone restores only
+`libvirt_ifaces`, not libvirt’s own firewall tables.
 
 The restoration service does not require `libvirtd.service` through `Requires=`.
 That dependency can stop the restoration service when it restarts the daemon.

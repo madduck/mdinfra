@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mdinfra.nftables import POLICY_TOOL, STATE_DIR, NftablesConfig
+from mdinfra.nftables import NftablesConfig, bootstrap_files
 from tests import template_env
 
 
@@ -185,17 +185,20 @@ def test_accounting_table() -> None:
 
 def test_service_loads_before_network() -> None:
     """The unit loads the ruleset before the network comes up."""
-    rendered = template_env.get_template("nftables/nftables.service.j2").render(
-        config=NftablesConfig.from_host_data({})
-    )
+    _, policy, unit = bootstrap_files(NftablesConfig())
+    rendered = template_env.get_template(unit.template).render(**unit.context)
+    helper = template_env.get_template(policy.template).render(**policy.context)
 
     assert "Before=network-pre.target shutdown.target" in rendered
     assert rendered.count("ExecStart=") == 1
-    assert "RuntimeDirectory=nftables" in rendered
+    assert "RuntimeDirectory=mdinfra/nftables" in rendered
     assert "RuntimeDirectoryPreserve=yes" not in rendered
-    assert f"RequiresMountsFor={STATE_DIR}" in rendered
-    assert f"ExecStart={POLICY_TOOL} start" in rendered
-    assert f"ExecReload={POLICY_TOOL} load" in rendered
+    assert "RequiresMountsFor=/var/lib/mdinfra/nftables" in rendered
+    assert f"ExecStart={policy.path} start" in rendered
+    assert f"ExecReload={policy.path} load" in rendered
+    assert "source=/etc/mdinfra/nftables\n" in helper
+    assert "state=/var/lib/mdinfra/nftables\n" in helper
+    assert "runtime=/run/mdinfra/nftables\n" in helper
     assert "ExecStop=" not in rendered
     ruleset = _ruleset()
     assert ruleset.index("delete table inet filter") < ruleset.index(

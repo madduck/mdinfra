@@ -17,6 +17,7 @@ from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import libvirt
 from mdinfra.nftables import POLICY_TOOL
 
+_RESTORE = "/usr/local/libexec/mdinfra/libvirt/restore-nftables"
 RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
 
 
@@ -49,11 +50,11 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
     with patch.object(FakeConnector, "put_file", upload):
         add_deploy(state, deploy)
         run_ops(state)
-    rules = uploaded["/etc/nftables/include.d/20-libvirt.nft"]
+    rules = uploaded["/etc/mdinfra/nftables/include.d/20-libvirt.nft"]
     assert "table inet firewall" in rules
     assert "chain input_new" in rules
     assert ("elements" in rules) is bool(bridges)
-    assert "libvirt_ifaces" not in uploaded["/etc/nftables/baseline.nft"]
+    assert "libvirt_ifaces" not in uploaded["/etc/mdinfra/nftables/baseline.nft"]
     for bridge in bridges:
         assert f'"{bridge}"' in rules
     assert (
@@ -62,7 +63,8 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
     )
     unit = uploaded["/etc/systemd/system/libvirt-nftables-restore.service"]
     assert "ReloadPropagatedFrom=nftables.service" in unit
-    assert "ExecReload=/usr/local/sbin/restore-nftables" in unit
+    assert f"ExecStart={_RESTORE}" in unit
+    assert f"ExecReload={_RESTORE}" in unit
     assert ("restart libvirtd.service" in unit) is enforce_entire_ruleset
     assert "reload libvirtd.service" not in unit
     assert "Requires=libvirtd.service" not in unit
@@ -79,7 +81,7 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
     assert commands.count("systemctl daemon-reload") == 2
     for path, mode in (
         ("/etc/libvirt/hooks/network.d/integration-with-nft", "755"),
-        ("/usr/local/sbin/restore-nftables", "755"),
+        (_RESTORE, "755"),
         ("/etc/systemd/system/libvirt-nftables-restore.service", "644"),
         ("/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf", "644"),
     ):

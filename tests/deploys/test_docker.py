@@ -13,6 +13,7 @@ from mdinfra.contexts.firewall import Firewall
 from mdinfra.deploys import docker
 from mdinfra.nftables import POLICY_TOOL
 
+_SYNC = "/usr/local/libexec/mdinfra/docker/sync-nftables"
 RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
 _SYNC_UNIT = "docker-nftables-sync.service"
 _RECOVER_UNIT = "docker-nftables-recover.service"
@@ -64,11 +65,12 @@ def test_firewall_integration(
     monkeypatch.setattr(FakeConnector, "run_shell_command", shell)
     add_deploy(state, deploy)
     run_ops(state)
-    rules = uploaded["/etc/nftables/include.d/20-docker.nft"]
+    rules = uploaded["/etc/mdinfra/nftables/include.d/20-docker.nft"]
     assert "table inet host_filter" in rules
     assert "set docker-ifaces" in rules
-    assert "docker-ifaces" not in uploaded["/etc/nftables/baseline.nft"]
-    assert "table=host_filter\n" in uploaded["/usr/local/libexec/sync-docker-nftables"]
+    assert "docker-ifaces" not in uploaded["/etc/mdinfra/nftables/baseline.nft"]
+    assert "table=host_filter\n" in uploaded[_SYNC]
+    assert "exec 9>/run/mdinfra/docker/nftables.lock\n" in uploaded[_SYNC]
     for service in ("docker.service", "nftables.service"):
         path = f"/etc/systemd/system/{service}.d/docker-nftables-sync.conf"
         assert f"Wants={_SYNC_UNIT}" in uploaded[path]
@@ -77,7 +79,9 @@ def test_firewall_integration(
     assert "PartOf=docker.service nftables.service" in unit
     propagates_reload = "ReloadPropagatedFrom=nftables.service"
     assert (propagates_reload in unit) is not full_flush
-    assert "ExecReload=/usr/local/libexec/sync-docker-nftables" in unit
+    assert "RuntimeDirectory=mdinfra/docker" in unit
+    assert f"ExecStart={_SYNC} watch" in unit
+    assert f"ExecReload={_SYNC}" in unit
     nft_drop_in = uploaded[
         "/etc/systemd/system/nftables.service.d/docker-nftables-sync.conf"
     ]
@@ -99,7 +103,7 @@ def test_firewall_integration(
     assert "ExecReload=/bin/systemctl try-restart docker.service\n" in recovery
     assert "docker" not in uploaded["/etc/systemd/system/nftables.service"]
     commands = cast(FakeConnector, host.connector).executed_commands
-    assert "chmod 755 /usr/local/libexec/sync-docker-nftables" in commands
+    assert f"chmod 755 {_SYNC}" in commands
     assert commands.count("systemctl daemon-reload") == 2
     assert not any("systemctl restart docker.service" in cmd for cmd in commands)
     publication = commands.index(f"{POLICY_TOOL} publish")

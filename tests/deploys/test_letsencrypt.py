@@ -17,12 +17,14 @@ from pyinfra.connectors.util import CommandOutput
 
 from mdinfra.deploys import letsencrypt
 
-_LIBEXEC = "/usr/local/libexec/acmecert"
+_LIBEXEC = "/usr/local/libexec/mdinfra/letsencrypt"
 _SYSTEMD = "/etc/systemd/system"
-_ENV = "/etc/dehydrated/env"
-_DOMAINS_DIR = "/etc/letsencrypt"
-_DOMAINS_PATH = f"{_DOMAINS_DIR}/domains.txt"
-_ACCOUNTS = "/var/lib/acmecerts/accounts"
+_CONFIG = "/etc/mdinfra/letsencrypt"
+_ENV = f"{_CONFIG}/env"
+_DOMAINS_PATH = f"{_CONFIG}/domains.txt"
+_HOME = "/var/lib/mdinfra/letsencrypt"
+_LOG = "/var/log/mdinfra/letsencrypt"
+_ACCOUNTS = f"{_HOME}/accounts"
 _REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
 _QUEUE_RENEWAL = "systemctl start --no-block acmecert.service"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
@@ -102,12 +104,12 @@ def test_deploy_installs_and_queues_the_service(
     commands = cast(FakeConnector, host.connector).executed_commands
     assert any("groupadd" in cmd and "acmecert" in cmd for cmd in commands)
     assert (
-        "useradd -d /var/lib/acmecert -s /usr/sbin/nologin -g acmecert -r -M acmecert"
+        f"useradd -d {_HOME} -s /usr/sbin/nologin -g acmecert -r -M acmecert"
         in commands
     )
-    assert "chmod 700 /var/lib/acmecert" in commands
-    assert "chown acmecert:acmecert /var/log/acmecert" in commands
-    assert "chmod 755 /var/log/acmecert" in commands
+    assert f"chmod 700 {_HOME}" in commands
+    assert f"chown acmecert:acmecert {_LOG}" in commands
+    assert f"chmod 755 {_LOG}" in commands
     assert any(
         "apt-get" in cmd and "dehydrated" in cmd and "bind9-dnsutils" in cmd
         for cmd in commands
@@ -119,20 +121,26 @@ def test_deploy_installs_and_queues_the_service(
         assert f"chown root:root {path}" in commands
     config = "/etc/dehydrated/conf.d/mdinfra.sh"
     assert "CONTACT_EMAIL=root@host.example.org" in deployed_files[config]
-    assert "BASEDIR=/var/lib/acmecert" in deployed_files[config]
+    assert f"BASEDIR={_HOME}" in deployed_files[config]
+    assert 'ACCOUNTDIR="$BASEDIR/accounts"' in deployed_files[config]
     assert 'CERTDIR="$BASEDIR/certs"' in deployed_files[config]
+    assert f'HOOK="{_LIBEXEC}/dehydrated-hook"' in deployed_files[config]
+    assert f'LOGDIR="{_LOG}"' in deployed_files[f"{_LIBEXEC}/dehydrated-wrapper"]
+    for script in ("dehydrated-hook", "nsupdate-wrapper"):
+        assert f". {_ENV}\n" in deployed_files[f"{_LIBEXEC}/{script}"]
     assert "CHALLENGETYPE=dns-01" in deployed_files[config]
     assert f"DOMAINS_TXT={_DOMAINS_PATH}" in deployed_files[config]
     assert f"chmod 644 {config}" in commands
     assert deployed_files[_DOMAINS_PATH] == (
         "mail.example.org\nexample.org www.example.org\ngit.example.org"
     )
-    assert commands.index(f"mkdir -p {_DOMAINS_DIR}") < commands.index(
+    assert commands.index(f"mkdir -p {_CONFIG}") < commands.index(
         f"chmod 644 {_DOMAINS_PATH}"
     )
     assert f"chown root:root {_DOMAINS_PATH}" in commands
     service = deployed_files[f"{_SYSTEMD}/acmecert.service"]
     assert "User=acmecert" in service
+    assert f"WorkingDirectory={_HOME}" in service
     assert f"ExecStart={_LIBEXEC}/dehydrated-wrapper --cron" in service
     timer = deployed_files[f"{_SYSTEMD}/acmecert.timer"]
     assert "OnCalendar=daily" in timer

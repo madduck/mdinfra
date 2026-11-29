@@ -9,6 +9,7 @@ from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import OperationMeta
 from pyinfra.operations import apt, files, server, systemd
 
+from ..constants import CONFIG_PATH, LIBEXEC_PATH, RUNTIME_PATH
 from ..operations.files import ensure_directory, write_template
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
@@ -18,10 +19,14 @@ if TYPE_CHECKING:
 
     from ..contexts.firewall import Firewall
 
+_CONFIG = CONFIG_PATH / "libvirt"
+_GUEST_DEFAULTS = str(_CONFIG / "libvirt-guests.local")
 _HOOK_DIR = "/etc/libvirt/hooks"
 _DNSMASQ_DIR = "/etc/dnsmasq.d"
-_DNSMASQ_PREFIX = ".mdinfra-libvirt-"
-_DNSMASQ_SERVERS = f"{_DNSMASQ_DIR}/.mdinfra-libvirt.servers"
+_LIBEXEC = LIBEXEC_PATH / "libvirt"
+_RESTORE_TOOL = _LIBEXEC / "restore-nftables"
+_DNSMASQ_RUNTIME = RUNTIME_PATH / "libvirt"
+_DNSMASQ_SERVERS = str(_DNSMASQ_RUNTIME / "servers")
 
 
 @deploy("libvirt-daemon")
@@ -41,10 +46,11 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     than replace an existing non-link. The dispatcher runs network hook helpers.
     Install a native libvirt hook that updates the host dnsmasq on network start
     and stop. Use the network's bridge address for libvirt DNS, or find a DNS
-    server via DHCP when Nmap is available. Remove stale rules at boot.
+    server via DHCP when Nmap is available. Store rules for this boot in
+    ``/run/mdinfra/libvirt``.
 
-    Source ``libvirt.libvirt-guests.defaults`` at the top of the main defaults
-    file without replacing other configuration. Later assignments take precedence.
+    Source ``/etc/mdinfra/libvirt/libvirt-guests.local`` at the top of the main
+    defaults file. Later assignments take precedence.
 
     Args:
         libvirt: Explicit configuration with ``daemon`` and ``libvirt-guests``
@@ -85,14 +91,22 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
             ensure_newline=True,
             _sudo=True,
         )
-    for path in (_HOOK_DIR, f"{_HOOK_DIR}/network.d", "/etc/tmpfiles.d", _DNSMASQ_DIR):
+    for path in (
+        _HOOK_DIR,
+        f"{_HOOK_DIR}/network.d",
+        "/etc/tmpfiles.d",
+        _DNSMASQ_DIR,
+        str(CONFIG_PATH),
+        str(_CONFIG),
+        str(RUNTIME_PATH),
+        str(_DNSMASQ_RUNTIME),
+    ):
         ensure_directory(path)
     files.file(
         path=_DNSMASQ_SERVERS, user="root", group="root", mode="0644", _sudo=True
     )
     context = {
-        "dnsmasq_dir": _DNSMASQ_DIR,
-        "dnsmasq_prefix": _DNSMASQ_PREFIX,
+        "dnsmasq_dir": str(_DNSMASQ_RUNTIME),
         "dnsmasq_servers": _DNSMASQ_SERVERS,
         "hook_dir": quote(_HOOK_DIR),
         "libvirt_guests_defaults": libvirt.get("libvirt-guests", {}).get(
@@ -105,11 +119,11 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         # The extension lets libvirt run this hook without run-parts repeating it.
         ("forward-dns.py.j2", f"{_HOOK_DIR}/network.d/forward-dns.py", "0755"),
         (
-            "dnsmasq-cleanup.conf.j2",
+            "dnsmasq-runtime.conf.j2",
             "/etc/tmpfiles.d/mdinfra-libvirt-dns.conf",
             "0644",
         ),
-        ("libvirt-guests.local.j2", "/etc/default/libvirt-guests.local", "0644"),
+        ("libvirt-guests.local.j2", _GUEST_DEFAULTS, "0644"),
     ):
         write_template(
             ManagedFile(path, f"libvirt/{template}", context, mode, "root", "root"),
@@ -145,7 +159,7 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     files.block(
         name="Source local libvirt guest defaults before the main configuration",
         path="/etc/default/libvirt-guests",
-        content=". /etc/default/libvirt-guests.local",
+        content=f". {_GUEST_DEFAULTS}",
         before=True,
         after=True,
         _sudo=True,
@@ -155,13 +169,14 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
 
 
 def _install_firewall_integration(firewall: Firewall) -> None:
-    for path in ("/etc/systemd/system/nftables.service.d", "/usr/local/sbin"):
+    for path in ("/etc/systemd/system/nftables.service.d", str(_LIBEXEC)):
         ensure_directory(path)
     context = {
         **firewall.template_context,
         "enforce_entire_ruleset": firewall.enforce_entire_ruleset,
         "shell_quote": quote,
         "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
+        "restore_tool": _RESTORE_TOOL,
     }
     units: list[OperationMeta] = []
     for template, path, mode in (
@@ -170,7 +185,7 @@ def _install_firewall_integration(firewall: Firewall) -> None:
             f"{_HOOK_DIR}/network.d/integration-with-nft",
             "0755",
         ),
-        ("restore-nftables.sh.j2", "/usr/local/sbin/restore-nftables", "0755"),
+        ("restore-nftables.sh.j2", str(_RESTORE_TOOL), "0755"),
         (
             "libvirt-nftables-restore.service.j2",
             "/etc/systemd/system/libvirt-nftables-restore.service",

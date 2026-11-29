@@ -40,11 +40,12 @@ def test_file_plan_installs_one_safe_baseline_and_a_wrapper() -> None:
     planned = {item.path: item for item in complete_policy_files(config, ())}
     baseline_file, helper, unit = bootstrap_files(config)
     assert helper.template == "nftables/policy.sh.j2"
+    assert helper.path == "/usr/local/libexec/mdinfra/nftables/policy"
     assert unit.context["config"] == config
     baseline = template_env.get_template(baseline_file.template).render(
         **baseline_file.context
     )
-    final_file = planned["/etc/nftables/ruleset.nft"]
+    final_file = planned["/etc/mdinfra/nftables/ruleset.nft"]
     final = template_env.get_template(final_file.template).render(**final_file.context)
     assert "eth0" not in baseline
     assert "limit rate over" not in baseline

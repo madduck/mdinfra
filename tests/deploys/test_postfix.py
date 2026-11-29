@@ -29,7 +29,7 @@ from tests.facts.test_sslcert import make_certificate
 
 _MAIN = "/etc/postfix/main.cf"
 _MASTER = "/etc/postfix/master.cf"
-_PUBLISHER = "/usr/local/libexec/mdinfra-certificates/publish"
+_PUBLISHER = "/usr/local/libexec/mdinfra/certificates/publish"
 _PREVIOUS = (
     "if test -f /etc/postfix/main.cf && command -v postconf >/dev/null; "
     "then postconf -hx inet_interfaces; fi"
@@ -113,7 +113,7 @@ def test_client_uses_managed_tls_and_limits_listeners(
     assert f"myhostname = {_CERT}\n" in main
     assert f"relayhost = [{_RELAY}]:1587\n" in main
     assert "smtp_tls_security_level = secure\n" in main
-    base = f"/var/lib/mdinfra-certificates/{_CERT}/current"
+    base = f"/var/lib/mdinfra/certificates/{_CERT}/current"
     assert f"smtp_tls_chain_files = {base}/privkey.pem, {base}/fullchain.pem\n" in main
     assert f"publish {_CERT} root postfix.service\n" in uploaded[_PUBLISHER]
     assert _MASTER not in uploaded

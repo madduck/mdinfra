@@ -8,10 +8,12 @@ from pyinfra.context import host
 from pyinfra.facts.files import FindFiles
 from pyinfra.operations import apt, files
 
+from ..constants import CONFIG_PATH
 from ..nftables import INCLUDE_DIR, NFTABLES_DIR, POLICY_TOOL, RUNTIME_DIR, STATE_DIR
 from .files import ensure_directory
 
 _DIRECTORIES = (
+    (str(CONFIG_PATH), "root", "0755"),
     (NFTABLES_DIR, "adm", "0770"),
     (f"{NFTABLES_DIR}/local.d", "adm", "0770"),
     (INCLUDE_DIR, "adm", "0770"),

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from pyinfra.api.deploy import deploy
 from pyinfra.operations import apt, systemd
 
+from ..constants import LIBEXEC_PATH, RUNTIME_PATH
 from ..operations.files import ensure_directory, write_template
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
@@ -21,6 +22,9 @@ if TYPE_CHECKING:
 _SYNC_UNIT = "docker-nftables-sync.service"
 _RECOVER_UNIT = "docker-nftables-recover.service"
 _UNIT_DIR = "/etc/systemd/system"
+_LIBEXEC = LIBEXEC_PATH / "docker"
+_SYNC_TOOL = _LIBEXEC / "sync-nftables"
+_RUNTIME = RUNTIME_PATH / "docker"
 
 
 @deploy("docker")
@@ -57,13 +61,17 @@ def ensure(firewall: Firewall | None = None) -> None:
 def _install_firewall_integration(firewall: Firewall) -> None:
     docker_drop_in = f"{_UNIT_DIR}/docker.service.d"
     nftables_drop_in = f"{_UNIT_DIR}/nftables.service.d"
-    for path in ("/usr/local/libexec", docker_drop_in, nftables_drop_in):
+    for path in (str(_LIBEXEC), docker_drop_in, nftables_drop_in):
         ensure_directory(path)
     write_template(
         ManagedFile(
-            "/usr/local/libexec/sync-docker-nftables",
+            str(_SYNC_TOOL),
             "docker/sync-nftables.sh.j2",
-            {**firewall.template_context, "shell_quote": quote},
+            {
+                **firewall.template_context,
+                "shell_quote": quote,
+                "lock_path": _RUNTIME / "nftables.lock",
+            },
             "0755",
             "root",
             "root",
@@ -86,7 +94,11 @@ def _install_firewall_integration(firewall: Firewall) -> None:
             ManagedFile(
                 path,
                 f"docker/{template}",
-                {"full_flush": flush},
+                {
+                    "full_flush": flush,
+                    "sync_tool": _SYNC_TOOL,
+                    "runtime_directory": _RUNTIME.relative_to("/run"),
+                },
                 "0644",
                 "root",
                 "root",

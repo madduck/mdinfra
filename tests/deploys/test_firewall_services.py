@@ -55,7 +55,7 @@ def test_deploys_without_firewall(
         path in command
         for command in commands
         for path in (
-            "/etc/nftables",
+            "/etc/mdinfra/nftables",
             "/usr/sbin/nft",
             "integration-with-nft",
             "restore-nftables",
@@ -97,21 +97,22 @@ def test_combines_service_requirements_once(
     commands = cast(FakeConnector, host.connector).executed_commands
     assert commands.count(f"{POLICY_TOOL} publish") == 1
     assert not any("systemctl restart" in cmd for cmd in commands)
-    rule = uploaded["/etc/nftables/include.d/21-mosh.nft"]
+    rule = uploaded["/etc/mdinfra/nftables/include.d/21-mosh.nft"]
     assert "table inet firewall" in rule
     assert ("recent_ssh_connections" in rule) is tracking
     assert (
-        "tcp dport 22000" in uploaded["/etc/nftables/include.d/50-syncthing_sync.nft"]
+        "tcp dport 22000"
+        in uploaded["/etc/mdinfra/nftables/include.d/50-syncthing_sync.nft"]
     )
     assert (
         "udp dport 21027"
-        in uploaded["/etc/nftables/include.d/50-syncthing_discovery.nft"]
+        in uploaded["/etc/mdinfra/nftables/include.d/50-syncthing_discovery.nft"]
     )
     if tracking:
         assert "set recent_ssh_connections4" in rule
         assert (
             "recent_ssh_connections"
-            not in uploaded["/etc/nftables/include.d/20-ssh.nft"]
+            not in uploaded["/etc/mdinfra/nftables/include.d/20-ssh.nft"]
         )
 
 

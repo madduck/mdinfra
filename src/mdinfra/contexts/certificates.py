@@ -6,14 +6,16 @@ from gettext import gettext as _
 from shlex import join
 from typing import Self
 
+from ..constants import LIBEXEC_PATH, STATE_PATH
 from ..deploys import letsencrypt
 from ..operations.files import ensure_directory, write_files, write_template
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 from ._base import DeployContext
 
-_STATE = "/var/lib/mdinfra-certificates"
-_LIBEXEC = "/usr/local/libexec/mdinfra-certificates"
+_STATE = STATE_PATH / "certificates"
+_LIBEXEC = LIBEXEC_PATH / "certificates"
+_PUBLISHER = str(_LIBEXEC / "publish")
 _SYSTEMD = "/etc/systemd/system"
 _DROP_IN = f"{_SYSTEMD}/acmecert.service.d"
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -129,7 +131,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         return Certificate.for_name(name)
 
     def _finalise(self) -> None:
-        ensure_directory(_LIBEXEC)
+        ensure_directory(str(_LIBEXEC))
         ensure_directory(_DROP_IN)
 
         def publisher_files() -> tuple[ManagedFile, ...]:
@@ -140,9 +142,13 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
             services = {unit for units in self._subscribers.values() for unit in units}
             return (
                 ManagedFile(
-                    f"{_LIBEXEC}/publish",
+                    _PUBLISHER,
                     "letsencrypt/publish.j2",
-                    {"certificates": certificates, "units": join(sorted(services))},
+                    {
+                        "certificates": certificates,
+                        "units": join(sorted(services)),
+                        "source_dir": letsencrypt.CERTS_DIR,
+                    },
                     "0755",
                     "root",
                     "root",
@@ -158,7 +164,15 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         publisher, hook = (
             write_template(
                 ManagedFile(
-                    path, f"letsencrypt/{template}.j2", {}, "0644", "root", "root"
+                    path,
+                    f"letsencrypt/{template}.j2",
+                    {
+                        "publisher_path": _PUBLISHER,
+                        "state_directory": _STATE.relative_to("/var/lib"),
+                    },
+                    "0644",
+                    "root",
+                    "root",
                 ),
                 sudo=True,
             )

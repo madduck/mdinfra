@@ -71,7 +71,7 @@ def test_renders_fragments_once_and_runs_callbacks_after_application(
     with patch.object(FakeConnector, "put_file", upload):
         add_deploy(state, deploy)
         run_ops(state)
-    assert uploaded["/etc/nftables/include.d/30-extension_access.nft"] == (
+    assert uploaded["/etc/mdinfra/nftables/include.d/30-extension_access.nft"] == (
         "table inet custom {\n    chain input_new { udp dport 9000 accept; }\n}\n"
     )
     commands = cast(FakeConnector, host.connector).executed_commands

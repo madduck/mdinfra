@@ -24,8 +24,8 @@ _DOVECOT = "dovecot.service"
 _POSTFIX = "postfix@main.service"
 _ACCOUNT = "acmecert.service"
 _PUBLISH = "acmecert-publish.service"
-_SCRIPT = "/usr/local/libexec/mdinfra-certificates/publish"
-_DATA = "/var/lib/mdinfra-certificates"
+_SCRIPT = "/usr/local/libexec/mdinfra/certificates/publish"
+_DATA = "/var/lib/mdinfra/certificates"
 _SYSTEMD = "/etc/systemd/system"
 RESPONSES = {
     "fake_responses": {
@@ -85,7 +85,7 @@ def test_context_installs_publication_before_queuing_renewal(
     installed: dict[str, str], host: Host
 ) -> None:
     """Install an ordered publisher and let dehydrated run without root."""
-    assert installed["/etc/letsencrypt/domains.txt"].splitlines() == [
+    assert installed["/etc/mdinfra/letsencrypt/domains.txt"].splitlines() == [
         f"{_WEB} www.example.org *.example.org",
         _MAIL,
         _UNUSED,
@@ -98,7 +98,7 @@ def test_context_installs_publication_before_queuing_renewal(
     unit = installed[f"{_SYSTEMD}/{_PUBLISH}"]
     assert f"After={_ACCOUNT}" in unit
     assert f"ExecStart={_SCRIPT}" in unit
-    assert "StateDirectory=mdinfra-certificates" in unit
+    assert "StateDirectory=mdinfra/certificates" in unit
     commands = cast(FakeConnector, host.connector).executed_commands
     queue = commands.index(f"systemctl start --no-block {_ACCOUNT}")
     assert commands.index(f"chmod 755 {_SCRIPT}") < queue
@@ -160,8 +160,10 @@ class Publisher:
         self.log = work / "reloads"
         self.fail = work / "fail"
         self.script = work / "publish"
+        source = "source=/var/lib/mdinfra/letsencrypt/certs\n"
+        assert source in installed[_SCRIPT]
         self.script.write_text(
-            installed[_SCRIPT].replace("/var/lib/acmecert/certs", str(self.source)),
+            installed[_SCRIPT].replace(source, f"source={self.source}\n"),
             encoding="utf-8",
         )
         runuser = work / "runuser"

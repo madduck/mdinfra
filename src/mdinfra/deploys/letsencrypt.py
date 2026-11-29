@@ -10,31 +10,34 @@ from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import operation
 from pyinfra.context import host
 from pyinfra.facts.files import Directory, File, Sha256File
-from pyinfra.operations import apt, files, systemd
+from pyinfra.operations import apt, systemd
 from pyinfra.operations import server as server_ops
 
+from ..constants import CONFIG_PATH, LIBEXEC_PATH, LOG_PATH, STATE_PATH
 from ..facts.server import Hostname
 from ..operations.files import ensure_directory, write_files, write_template
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
-_ENV = "/etc/dehydrated/env"
-_DOMAINS_DIR = "/etc/letsencrypt"
-_HOME = "/var/lib/acmecert"
-_LIBEXEC = "/usr/local/libexec/acmecert"
+_CONFIG = CONFIG_PATH / "letsencrypt"
+_ENV = _CONFIG / "env"
+_HOME = str(STATE_PATH / "letsencrypt")
+_LOG = str(LOG_PATH / "letsencrypt")
+_LIBEXEC = LIBEXEC_PATH / "letsencrypt"
+CERTS_DIR = f"{_HOME}/certs"
 
 
 @operation()
 def _write_credentials(render: Callable[[], str]) -> Generator[StringCommand]:
     """Compare credentials by checksum and install them without a text diff."""
     contents = render()
-    current = host.get_fact(File, path=_ENV)
+    current = host.get_fact(File, path=str(_ENV))
     if (
         current
         and current["user"] == "root"
         and current["group"] == "acmecert"
         and current["mode"] == 640
-        and host.get_fact(Sha256File, path=_ENV)
+        and host.get_fact(Sha256File, path=str(_ENV))
         == sha256(contents.encode()).hexdigest()
     ):
         return
@@ -52,7 +55,7 @@ def _write_credentials(render: Callable[[], str]) -> Generator[StringCommand]:
 @operation()
 def _register_account() -> Generator[StringCommand]:
     """Register the account unless the accounts directory exists."""
-    if not host.get_fact(Directory, path="/var/lib/acmecerts/accounts"):
+    if not host.get_fact(Directory, path=f"{_HOME}/accounts"):
         yield StringCommand(
             f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms",
             _sudo_user="acmecert",
@@ -71,8 +74,8 @@ def ensure(
 ) -> None:
     """Configure dehydrated and schedule certificate renewal.
 
-    Write the domain list to `/etc/letsencrypt/domains.txt`. If
-    `/var/lib/acmecerts/accounts` does not exist as a directory, register
+    Write the domain list to `/etc/mdinfra/letsencrypt/domains.txt`. If
+    `/var/lib/mdinfra/letsencrypt/accounts` does not exist as a directory, register
     and accept the CA terms before installing the daily timer. CNAME records
     must point from each ACME challenge name to its record in the update zone.
     This deploy only sets up issuance. Use ``Certificates`` to publish the
@@ -103,29 +106,27 @@ def ensure(
         system=True,
         _sudo=True,
     )
+    for path in (STATE_PATH, LOG_PATH, CONFIG_PATH, LIBEXEC_PATH):
+        ensure_directory(str(path))
     ensure_directory(_HOME, user="acmecert", group="acmecert", mode="0700")
-    ensure_directory("/var/log/acmecert", user="acmecert", group="acmecert")
+    ensure_directory(_LOG, user="acmecert", group="acmecert")
     apt.packages(
         name=_("Install dehydrated and DNS tools"),
         packages=["dehydrated", "bind9-dnsutils"],
         _sudo=True,
     )
-    ensure_directory(_LIBEXEC)
-    files.directory(
-        name=_("Create the directory for the certificate domain list"),
-        path=_DOMAINS_DIR,
-        _sudo=True,
-    )
+    ensure_directory(str(_LIBEXEC))
+    ensure_directory(str(_CONFIG))
 
     def managed_files() -> tuple[ManagedFile, ...]:
         fqdn: str = host.get_fact(Hostname, fqdn=True, _sudo=False)
-        domains_path = f"{_DOMAINS_DIR}/domains.txt"
+        domains_path = str(_CONFIG / "domains.txt")
         return (
             *(
                 ManagedFile(
                     f"{_LIBEXEC}/{script}",
                     f"letsencrypt/{script}.j2",
-                    {},
+                    {"env_path": _ENV, "log_dir": _LOG},
                     "0755",
                     "root",
                     "root",
@@ -142,6 +143,8 @@ def ensure(
                 {
                     "contact_email": quote(f"root@{fqdn}"),
                     "domains_path": domains_path,
+                    "base_dir": _HOME,
+                    "hook_path": _LIBEXEC / "dehydrated-hook",
                 },
                 "0644",
                 "root",
@@ -192,7 +195,7 @@ def ensure(
         ManagedFile(
             f"/etc/systemd/system/{unit}",
             f"letsencrypt/{unit}.j2",
-            {},
+            {"base_dir": _HOME, "wrapper_path": _LIBEXEC / "dehydrated-wrapper"},
             "0644",
             "root",
             "root",

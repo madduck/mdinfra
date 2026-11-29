@@ -20,8 +20,13 @@ from mdinfra.deploys import libvirt, mosh, motd
 @pytest.mark.parametrize(
     ("deployment", "deploy_kwargs", "template_name", "destination"),
     [
-        (mosh.ensure, {}, "mosh/rule.j2", "/etc/nftables/include.d/21-mosh.nft"),
-        (Firewall, {}, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
+        (
+            mosh.ensure,
+            {},
+            "mosh/rule.j2",
+            "/etc/mdinfra/nftables/include.d/21-mosh.nft",
+        ),
+        (Firewall, {}, "nftables/ruleset.j2", "/etc/mdinfra/nftables/ruleset.nft"),
         (
             libvirt.ensure_daemon,
             {"libvirt": {}},

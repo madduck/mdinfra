@@ -7,6 +7,7 @@ from shlex import quote
 
 import pytest
 
+from mdinfra.nftables import NftablesConfig, bootstrap_files
 from tests import template_env
 
 _FLUSH = "flush set inet host_filter docker-ifaces"
@@ -36,7 +37,8 @@ def test_nftables_reload_queues_docker_recovery_after_success(
     tmp_path: Path, load_status: int
 ) -> None:
     """A failed nftables load does not queue a daemon restart."""
-    nftables = template_env.get_template("nftables/nftables.service.j2").render()
+    _, policy, unit = bootstrap_files(NftablesConfig())
+    nftables = template_env.get_template(unit.template).render(**unit.context)
     drop_in = template_env.get_template("docker/sync-wanted.conf.j2").render(
         full_flush=True
     )
@@ -51,7 +53,7 @@ def test_nftables_reload_queues_docker_recovery_after_success(
     # systemd runs successive ExecReload commands only while they succeed.
     commands = [
         line.removeprefix("ExecReload=")
-        .replace("/usr/local/libexec/mdinfra-nftables-policy", "./policy")
+        .replace(policy.path, "./policy")
         .replace("/bin/systemctl", "./systemctl")
         for line in (nftables + drop_in).splitlines()
         if line.startswith("ExecReload=")
@@ -75,8 +77,8 @@ def sync_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     script = tmp_path / "sync-docker-nftables"
     template = template_env.get_template("docker/sync-nftables.sh.j2")
     script.write_text(
-        template.render(table_name="host_filter", shell_quote=quote).replace(
-            "/run/mdinfra-docker-nftables.lock", str(tmp_path / "lock")
+        template.render(
+            table_name="host_filter", shell_quote=quote, lock_path=tmp_path / "lock"
         ),
         encoding="utf-8",
     )

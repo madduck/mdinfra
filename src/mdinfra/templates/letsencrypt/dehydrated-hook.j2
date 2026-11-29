@@ -4,7 +4,7 @@ set -eu
 NSUPDATE="${0%/*}/nsupdate-wrapper"
 TTL=120
 
-. /etc/dehydrated/env
+. {{ env_path }}
 
 deploy_challenge() {
   local DOMAIN="${1}" TOKEN_FILENAME="${2}" TOKEN_VALUE="${3}"

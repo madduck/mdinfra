@@ -45,7 +45,7 @@ def fake_state(
         responses[f"sha1sum < {path}"] = f"{checksum}  -"
         if path.endswith(".service"):
             group, mode = "root", "-rw-r--r--"
-        elif path.startswith("/usr/local/libexec/"):
+        elif path.startswith("/usr/local/libexec/mdinfra/"):
             group, mode = "root", "-rwxr-xr-x"
         else:
             group, mode = "adm", "-rw-rw----"

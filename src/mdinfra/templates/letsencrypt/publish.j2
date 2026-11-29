@@ -2,7 +2,7 @@
 set -eu
 umask 077
 
-source=/var/lib/acmecert/certs
+source={{ source_dir }}
 pending="$STATE_DIRECTORY/.pending"
 install -d -m 0700 -- "$pending"
 

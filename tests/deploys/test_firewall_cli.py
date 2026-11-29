@@ -79,7 +79,8 @@ def test_cli_orders_heterogeneous_hosts(
     )
     assert len(hashes) == 4 and len(set(hashes)) == 1, hashes
     created = re.findall(
-        r"\[@fake/(\w+)\] +Will create /etc/nftables/include\.d/(\S+)", output
+        r"\[@fake/(\w+)\] +Will create /etc/mdinfra/nftables/include\.d/(\S+)",
+        output,
     )
     for filename, hosts in (
         ("50-syncthing_sync.nft", {"one", "three"}),
@@ -92,10 +93,14 @@ def test_cli_orders_heterogeneous_hosts(
         operations = re.findall(r"--> Starting operation: ([^\n]*)", output)
         names = [name.strip() for name in operations]
         assert names.count(f"{prefix}Install nftables") == 1
-        assert names.count(f"{prefix}Write /etc/nftables/baseline.nft") == 1
+        assert names.count(f"{prefix}Write /etc/mdinfra/nftables/baseline.nft") == 1
         assert names.count(write) == 1
-        assert not any("Write /etc/nftables/include.d/" in name for name in names)
-        assert not any("Write /etc/nftables/ruleset.nft" in name for name in names)
+        assert not any(
+            "Write /etc/mdinfra/nftables/include.d/" in name for name in names
+        )
+        assert not any(
+            "Write /etc/mdinfra/nftables/ruleset.nft" in name for name in names
+        )
         assert (
             names.index(f"{outer}mosh | Install mosh")
             < names.index(write)

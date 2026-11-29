@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-. /etc/dehydrated/env
+. {{ env_path }}
 
 # Give nsupdate the key on stdin so it does not appear in the process list.
 {

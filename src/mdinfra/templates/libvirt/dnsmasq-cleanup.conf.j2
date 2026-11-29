@@ -1,3 +1,0 @@
-# Remove network rules from the previous boot before libvirt starts networks.
-r! {{ dnsmasq_dir }}/{{ dnsmasq_prefix }}*.conf
-F! {{ dnsmasq_servers }} 0644 - - -

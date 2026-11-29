@@ -17,6 +17,7 @@ from gettext import gettext as _
 from shlex import quote
 from typing import Any, Literal, Mapping
 
+from .constants import CONFIG_PATH, LIBEXEC_PATH, RUNTIME_PATH, STATE_PATH
 from .util import ManagedFile
 
 AddressFamily = Literal["ip", "ip6", "inet"]
@@ -307,14 +308,15 @@ def policy_file(path: str, template: str, context: Mapping[str, Any]) -> Managed
 
 
 #: The directory that holds the managed nftables configuration.
-NFTABLES_DIR = "/etc/nftables"
+NFTABLES_DIR = str(CONFIG_PATH / "nftables")
 
 #: The directory that records the last policy applied on this boot.
-RUNTIME_DIR = "/run/nftables"
+_RUNTIME = RUNTIME_PATH / "nftables"
+RUNTIME_DIR = str(_RUNTIME)
 
 #: Persistent copies of the last complete policy that nftables accepted.
-STATE_DIR = "/var/lib/mdinfra-nftables"
-POLICY_TOOL = "/usr/local/libexec/mdinfra-nftables-policy"
+STATE_DIR = str(STATE_PATH / "nftables")
+POLICY_TOOL = str(LIBEXEC_PATH / "nftables" / "policy")
 
 #: The directory that holds the generated and built-in rules.
 INCLUDE_DIR = f"{NFTABLES_DIR}/include.d"
@@ -337,7 +339,12 @@ def bootstrap_files(
         ManagedFile(
             POLICY_TOOL,
             "nftables/policy.sh.j2",
-            {"table_name": quote(config.table_name)},
+            {
+                "table_name": quote(config.table_name),
+                "source_dir": NFTABLES_DIR,
+                "state_dir": STATE_DIR,
+                "runtime_dir": RUNTIME_DIR,
+            },
             "0755",
             "root",
             "root",
@@ -345,7 +352,12 @@ def bootstrap_files(
         ManagedFile(
             SERVICE_FILE,
             "nftables/nftables.service.j2",
-            {"config": config},
+            {
+                "config": config,
+                "state_dir": STATE_DIR,
+                "runtime_directory": _RUNTIME.relative_to("/run"),
+                "policy_tool": POLICY_TOOL,
+            },
             mode="0644",
             user="root",
             group="root",

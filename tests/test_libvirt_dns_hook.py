@@ -19,8 +19,8 @@ NETWORK = "guests.example.org"
 BRIDGE = '<bridge name="virbr0"/>'
 ADDRESS = '<ip address="192.0.2.1"/>'
 DHCP_DNS = "192.0.2.53"
-RULE_PREFIX = ".mdinfra-libvirt-"
-SERVERS_FILE = ".mdinfra-libvirt.servers"
+RULE_PREFIX = "network-"
+SERVERS_FILE = "servers"
 
 
 @pytest.fixture
@@ -33,7 +33,6 @@ def run_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., N
     hook.write_text(
         template_env.get_template("libvirt/forward-dns.py.j2").render(
             dnsmasq_dir=str(config_dir),
-            dnsmasq_prefix=RULE_PREFIX,
             dnsmasq_servers=str(config_dir / SERVERS_FILE),
         ),
         encoding="utf-8",
@@ -207,37 +206,25 @@ def test_ignores_unsupported_events(
     assert not (tmp_path / "systemctl.log").exists()
 
 
-@pytest.mark.parametrize("boot", [False, True])
-def test_dns_rules_survive_only_until_next_boot(tmp_path: Path, boot: bool) -> None:
-    """Remove only generated rules and reset the list during boot cleanup."""
-    dnsmasq_dir = "/etc/dnsmasq.d"
-    config_dir = tmp_path / dnsmasq_dir.lstrip("/")
-    config_dir.mkdir(parents=True)
-    fragment = config_dir / f"{RULE_PREFIX}{NETWORK}.conf"
-    fragment.write_text("rule\n", encoding="utf-8")
-    servers = config_dir / SERVERS_FILE
-    servers.write_text("rule\n", encoding="utf-8")
-    unrelated = config_dir / "keep.conf"
-    unrelated.touch()
-    config = template_env.get_template("libvirt/dnsmasq-cleanup.conf.j2").render(
-        dnsmasq_dir=dnsmasq_dir,
-        dnsmasq_prefix=RULE_PREFIX,
-        dnsmasq_servers=f"{dnsmasq_dir}/{SERVERS_FILE}",
+@pytest.mark.parametrize("live", [False, True])
+def test_dns_runtime_setup_creates_the_list_without_truncating_it(
+    tmp_path: Path, live: bool
+) -> None:
+    """Create an empty list on a fresh boot, but preserve any live rules."""
+    runtime = "/run/mdinfra/libvirt"
+    servers = tmp_path / runtime.lstrip("/") / SERVERS_FILE
+    if live:
+        servers.parent.mkdir(parents=True)
+        servers.write_text("rule\n", encoding="utf-8")
+    config = template_env.get_template("libvirt/dnsmasq-runtime.conf.j2").render(
+        dnsmasq_dir=runtime,
+        dnsmasq_servers=f"{runtime}/{SERVERS_FILE}",
     )
-    # Use systemd's alternate root so cleanup cannot operate on host files.
+    # Use systemd's alternate root so setup cannot operate on host files.
     subprocess.run(  # nosec B603, B607
-        [
-            "systemd-tmpfiles",
-            f"--root={tmp_path}",
-            "--remove",
-            "--create",
-            *(["--boot"] if boot else []),
-            "-",
-        ],
+        ["systemd-tmpfiles", f"--root={tmp_path}", "--create", "-"],
         input=config,
         text=True,
         check=True,
     )
-    assert fragment.exists() is not boot
-    assert servers.read_text(encoding="utf-8") == ("" if boot else "rule\n")
-    assert unrelated.exists()
+    assert servers.read_text(encoding="utf-8") == ("rule\n" if live else "")

@@ -251,7 +251,10 @@ def test_restoration_runs_after_nftables_without_blocking_it(
     drop_in = template_env.get_template("libvirt/run-before-libvirtd.conf.j2").render()
     unit = template_env.get_template(
         "libvirt/libvirt-nftables-restore.service.j2"
-    ).render(enforce_entire_ruleset=enforce_entire_ruleset)
+    ).render(
+        enforce_entire_ruleset=enforce_entire_ruleset,
+        restore_tool="/usr/local/libexec/mdinfra/libvirt/restore-nftables",
+    )
     assert "Before=libvirtd.service" in drop_in
     assert "Wants=libvirt-nftables-restore.service" in drop_in
     assert "ExecStartPost" not in drop_in
@@ -261,8 +264,8 @@ def test_restoration_runs_after_nftables_without_blocking_it(
     assert "ReloadPropagatedFrom=nftables.service" in unit
     assert "Type=oneshot" in unit
     assert "RemainAfterExit=yes" in unit
-    assert "ExecStart=/usr/local/sbin/restore-nftables" in unit
-    assert "ExecReload=/usr/local/sbin/restore-nftables" in unit
+    assert "ExecStart=/usr/local/libexec/mdinfra/libvirt/restore-nftables" in unit
+    assert "ExecReload=/usr/local/libexec/mdinfra/libvirt/restore-nftables" in unit
     # Restarting a required daemon must not stop the restoration service itself.
     assert "Requires=libvirtd.service" not in unit
     assert "systemctl reload libvirtd.service" not in unit
@@ -276,7 +279,7 @@ def test_restoration_runs_after_nftables_without_blocking_it(
         assert unit.index("ExecStartPre=") < unit.index("ExecStart=")
         assert unit.index(
             "ExecReload=/bin/systemctl restart libvirtd.service"
-        ) < unit.index("ExecReload=/usr/local/sbin/restore-nftables")
+        ) < unit.index("ExecReload=/usr/local/libexec/mdinfra/libvirt/restore-nftables")
 
 
 @pytest.mark.parametrize("event", ["start", "reload"])
@@ -310,12 +313,13 @@ def test_recovery_commands_rebuild_tables_before_restoring_bridges(
     restore.chmod(0o755)
     unit = template_env.get_template(
         "libvirt/libvirt-nftables-restore.service.j2"
-    ).render(enforce_entire_ruleset=enforce_entire_ruleset)
+    ).render(
+        enforce_entire_ruleset=enforce_entire_ruleset,
+        restore_tool=quote(str(restore)),
+    )
     keys = {"ExecStartPre", "ExecStart"} if event == "start" else {"ExecReload"}
     commands = [
-        line.partition("=")[2]
-        .replace("/bin/systemctl", quote(str(daemon)))
-        .replace("/usr/local/sbin/restore-nftables", quote(str(restore)))
+        line.partition("=")[2].replace("/bin/systemctl", quote(str(daemon)))
         for line in unit.splitlines()
         if line.partition("=")[0] in keys
     ]

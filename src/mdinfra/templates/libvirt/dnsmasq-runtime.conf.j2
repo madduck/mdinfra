@@ -1,0 +1,3 @@
+# Create an empty servers list on boot before libvirt and dnsmasq start.
+d {{ dnsmasq_dir }} 0755 - - -
+f {{ dnsmasq_servers }} 0644 - - -

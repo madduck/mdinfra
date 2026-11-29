@@ -1,9 +1,10 @@
 PREFERRED_CHAIN="ISRG Root X1"
-BASEDIR=/var/lib/acmecert
+BASEDIR={{ base_dir }}
+ACCOUNTDIR="$BASEDIR/accounts"
 CERTDIR="$BASEDIR/certs"
 DOMAINS_TXT={{ domains_path }}
 CHALLENGETYPE=dns-01
-HOOK="/usr/local/libexec/acmecert/dehydrated-hook"
+HOOK="{{ hook_path }}"
 HOOK_CHAIN=yes
 PRIVATE_KEY_RENEW=no
 CONTACT_EMAIL={{ contact_email }}

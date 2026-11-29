@@ -14,7 +14,7 @@ from tempfile import NamedTemporaryFile
 from xml.etree import ElementTree as ET
 
 CONFIG_DIR = Path({{ dnsmasq_dir | tojson }})
-CONFIG_PREFIX = {{ dnsmasq_prefix | tojson }}
+CONFIG_PREFIX = "network-"
 SERVERS_FILE = Path({{ dnsmasq_servers | tojson }})
 DNSMASQ_SERVICE = "dnsmasq.service"
 LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
@@ -101,7 +101,7 @@ def _update_rule(path: Path, rule: str | None) -> bool:
         if rule is None:
             return False
 
-    # dnsmasq ignores dotfiles. Publish the complete file in one rename.
+    # Publish the complete file in one rename.
     with NamedTemporaryFile(dir=path.parent, prefix=".", delete=False) as stream:
         temporary = Path(stream.name)
         try:
@@ -128,8 +128,8 @@ def _handle_event(name: str, event: str) -> None:
             return
         if forwarder := _forwarder(network):
             rule = f"server=/{zone}/{forwarder}\n"
-    # Serialise the combined list across hooks for different networks. dnsmasq
-    # skips the dotfiles, but reads SERVERS_FILE again on reload.
+    # Serialise the combined list across hooks for different networks.
+    # dnsmasq reads SERVERS_FILE again on reload.
     with SERVERS_FILE.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         _update_rule(CONFIG_DIR / f"{CONFIG_PREFIX}{name}.conf", rule)
