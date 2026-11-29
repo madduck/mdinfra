@@ -38,10 +38,10 @@ name the Pyinfra deploy. For example, `sudo.ensure(name="sudo")` means
 
 ## Paths on target hosts
 
-Put component names below `mdinfra`, not in sibling directories named
-`mdinfra-<component>`. Use these paths for files that mdinfra owns:
+Put configuration in service-specific locations under `/etc`. For other files
+that mdinfra owns, put component names below `mdinfra`, not in sibling
+directories named `mdinfra-<component>`:
 
-- Configuration: `/etc/mdinfra/<component>`
 - Private executables: `/usr/local/libexec/mdinfra/<component>`
 - Persistent state: `/var/lib/mdinfra/<component>`
 - Logs: `/var/log/mdinfra/<component>`

@@ -145,10 +145,10 @@ into one operation.
 
 ## Deployments
 
-mdinfra groups its own files under `/etc/mdinfra`, `/usr/local/libexec/mdinfra`,
-`/var/lib/mdinfra`, `/var/log/mdinfra`, `/var/cache/mdinfra`, and
-`/run/mdinfra`. It installs systemd units and service hooks where the host
-services look for them.
+mdinfra installs configuration in service-specific locations under `/etc`. It
+installs systemd units and hooks where the host services look for them. It
+groups its other files under `/usr/local/libexec/mdinfra`, `/var/lib/mdinfra`,
+`/var/log/mdinfra`, `/var/cache/mdinfra`, and `/run/mdinfra`.
 
 The `mdinfra.deploys` package groups operations into deployments. A deployment
 prepares a host for a specific purpose. Deployments take configuration as
@@ -239,7 +239,7 @@ Base64-encoded `tsig_key` from your secret store. Pass `hash_algo` if the key
 uses an algorithm other than `hmac-sha512`. The deploy stores these values in
 `/usr/local/libexec/mdinfra/letsencrypt/dehydrated-hook` as `root:acmecert` with
 mode `0750`. The hook sends the key to `nsupdate` on standard input. The domain
-list is in `/etc/mdinfra/letsencrypt/domains.txt`.
+list is in `/etc/letsencrypt/domains.txt`.
 
 For each name, point its `_acme-challenge` CNAME to `<name>.<zone>.`. For
 example, point `_acme-challenge.www.example.org.` to
@@ -288,8 +288,10 @@ and end of the certificate’s validity in ISO 8601 UTC. The certificate does no
 record a separate issue timestamp.
 
 The `subscribers` array lists the systemd services registered for the
-certificate with `use()`. It is empty if no service subscribes. It does not show
-whether a service is running or which certificate it currently serves.
+certificate with `use()`. The command reads this list from
+`/etc/letsencrypt/subscribers.json`. The array is empty if no service
+subscribes. It does not show whether a service is running or which certificate
+it serves.
 
 ### Postfix Submission client
 
@@ -570,9 +572,9 @@ def restore(policy_loaded: Callable[[], bool]) -> None:
 Repeating the same name and callback has no effect. A different callback under
 the same name fails.
 
-The context owns every `*.nft` file in `/etc/mdinfra/nftables/include.d`. It
+The context owns every `*.nft` file in `/etc/nftables/mdinfra/include.d`. It
 uses `sudo` to list the directory and remove files that the complete plan does
-not use. Put manually maintained rules in `/etc/mdinfra/nftables/local.d`. Both
+not use. Put manually maintained rules in `/etc/nftables/mdinfra/local.d`. Both
 directories load only in the complete policy. Declare every service requirement
 on each run. Omitting a requirement removes it.
 
@@ -586,8 +588,8 @@ writes remain on disk. Baseline and service-unit writes remain separate from
 this batch, as do policy validation and application.
 
 The editable configuration defines the scaffold in
-`/etc/mdinfra/nftables/baseline.nft`. With default settings,
-`/etc/mdinfra/nftables/ruleset.nft` contains only these includes:
+`/etc/nftables/mdinfra/baseline.nft`. With default settings,
+`/etc/nftables/mdinfra/ruleset.nft` contains only these includes:
 
 ```nft
 include "./baseline.nft"
@@ -826,7 +828,7 @@ The libvirt deployment owns five integration templates under
 - `integration-with-nft.sh.j2` installs
   `/etc/libvirt/hooks/network.d/integration-with-nft`.
 - `integrate-with-libvirt.nft.j2` installs
-  `/etc/mdinfra/nftables/include.d/20-libvirt.nft`.
+  `/etc/nftables/mdinfra/include.d/20-libvirt.nft`.
 - `run-before-libvirtd.conf.j2` installs
   `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf`.
 - `restore-nftables.sh.j2` installs
@@ -871,8 +873,8 @@ events. It does not scan networks that are already active.
 #### Configure guest defaults and firewall integration
 
 The deployment adds a managed block at the top of `/etc/default/libvirt-guests`
-to source `/etc/mdinfra/libvirt/libvirt-guests.local`. It preserves the rest of
-the main file. Assignments later in the main file take precedence over the local
+to source `/etc/default/libvirt-guests.local`. It preserves the rest of the main
+file. Assignments later in the main file take precedence over the local
 defaults.
 
 Set `libvirt.libvirt-guests.defaults` to a mapping of shell variable names to

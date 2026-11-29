@@ -95,7 +95,7 @@ def test_failed_batch_stops_writes_and_leaves_firewall_alone(
     state: State, host: Host, failure: str
 ) -> None:
     """A partial batch failure cannot apply the policy or run callbacks."""
-    broken = "/etc/mdinfra/nftables/include.d/50-broken.nft"
+    broken = "/etc/nftables/mdinfra/include.d/50-broken.nft"
     uploads: list[str] = []
     original_upload = FakeConnector.put_file
     original_run = FakeConnector.run_shell_command
@@ -129,10 +129,10 @@ def test_failed_batch_stops_writes_and_leaves_firewall_alone(
         add_deploy(state, deploy)
         with pytest.raises(PyinfraError, match="No hosts remaining"):
             run_ops(state)
-    assert "/etc/mdinfra/nftables/include.d/00-accounting.nft" in uploads
+    assert "/etc/nftables/mdinfra/include.d/00-accounting.nft" in uploads
     assert broken in uploads
-    assert "/etc/mdinfra/nftables/include.d/50-later.nft" not in uploads
-    assert "/etc/mdinfra/nftables/ruleset.nft" not in uploads
+    assert "/etc/nftables/mdinfra/include.d/50-later.nft" not in uploads
+    assert "/etc/nftables/mdinfra/ruleset.nft" not in uploads
     commands = cast(FakeConnector, host.connector).executed_commands
     assert state.results[host].error_ops == 1
     assert "restore-after-batch" not in commands

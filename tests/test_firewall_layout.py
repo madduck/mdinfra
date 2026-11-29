@@ -45,7 +45,7 @@ def test_file_plan_installs_one_safe_baseline_and_a_wrapper() -> None:
     baseline = template_env.get_template(baseline_file.template).render(
         **baseline_file.context
     )
-    final_file = planned["/etc/mdinfra/nftables/ruleset.nft"]
+    final_file = planned["/etc/nftables/mdinfra/ruleset.nft"]
     final = template_env.get_template(final_file.template).render(**final_file.context)
     assert "eth0" not in baseline
     assert "limit rate over" not in baseline

@@ -16,7 +16,7 @@ from pyinfra.operations import server as server_ops
 
 from ..constants import (
     CERTIFICATE_SUBSCRIBERS_PATH,
-    CONFIG_PATH,
+    LETSENCRYPT_CONFIG_PATH,
     LIBEXEC_PATH,
     LOG_PATH,
     PUBLISHED_CERTIFICATES_PATH,
@@ -33,7 +33,7 @@ from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile, get_template_loader
 
 _DEPLOY_NAME = "letsencrypt"
-_CONFIG = CONFIG_PATH / "letsencrypt"
+_DOMAINS = str(LETSENCRYPT_CONFIG_PATH / "domains.txt")
 _HOME = str(STATE_PATH / "letsencrypt")
 _LOG = str(LOG_PATH / "letsencrypt")
 _LIBEXEC = LIBEXEC_PATH / "letsencrypt"
@@ -88,7 +88,7 @@ def ensure(
 ) -> None:
     """Configure dehydrated and schedule certificate renewal.
 
-    Write the domain list to `/etc/mdinfra/letsencrypt/domains.txt`. If
+    Write the domain list to `/etc/letsencrypt/domains.txt`. If
     `/var/lib/mdinfra/letsencrypt/accounts` does not exist as a directory, register
     and accept the CA terms before installing the daily timer. CNAME records
     must point from each ACME challenge name to its record in the update zone.
@@ -141,7 +141,7 @@ def _schedule_issuance(
         system=True,
         _sudo=True,
     )
-    for path in (STATE_PATH, LOG_PATH, CONFIG_PATH, LIBEXEC_PATH):
+    for path in (STATE_PATH, LOG_PATH, LIBEXEC_PATH):
         ensure_directory(str(path))
     ensure_directory(_HOME, user="acmecert", group="acmecert", mode="0700")
     ensure_directory(_LOG, user="acmecert", group="acmecert")
@@ -151,11 +151,10 @@ def _schedule_issuance(
         _sudo=True,
     )
     ensure_directory(str(_LIBEXEC))
-    ensure_directory(str(_CONFIG))
+    ensure_directory(str(LETSENCRYPT_CONFIG_PATH))
 
     def managed_files() -> tuple[ManagedFile, ...]:
         fqdn: str = host.get_fact(Hostname, fqdn=True, _sudo=False)
-        domains_path = str(_CONFIG / "domains.txt")
         return (
             ManagedFile(
                 f"{_LIBEXEC}/dehydrated-wrapper",
@@ -180,26 +179,26 @@ def _schedule_issuance(
                 insert_after_line=1,
             ),
             ManagedFile(
-                "/etc/dehydrated/conf.d/mdinfra.sh",
-                "letsencrypt/mdinfra.sh.j2",
-                {
-                    "contact_email": quote(f"root@{fqdn}"),
-                    "domains_path": domains_path,
-                    "base_dir": _HOME,
-                    "hook_path": _HOOK,
-                },
-                "0644",
-                "root",
-                "root",
-            ),
-            ManagedFile(
-                domains_path,
+                _DOMAINS,
                 "letsencrypt/domains.txt.j2",
                 {
                     "contents": "\n".join(
                         entry if isinstance(entry, str) else " ".join(entry)
                         for entry in domains
                     )
+                },
+                "0644",
+                "root",
+                "root",
+            ),
+            ManagedFile(
+                "/etc/dehydrated/conf.d/mdinfra.sh",
+                "letsencrypt/mdinfra.sh.j2",
+                {
+                    "contact_email": quote(f"root@{fqdn}"),
+                    "domains_path": _DOMAINS,
+                    "base_dir": _HOME,
+                    "hook_path": _HOOK,
                 },
                 "0644",
                 "root",

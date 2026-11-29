@@ -8,7 +8,7 @@ from typing import Self
 
 from ..constants import (
     CERTIFICATE_SUBSCRIBERS_PATH,
-    CONFIG_PATH,
+    LETSENCRYPT_CONFIG_PATH,
     LIBEXEC_PATH,
     PUBLISHED_CERTIFICATES_PATH,
 )
@@ -142,12 +142,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         return Certificate.for_name(name)
 
     def _finalise(self) -> None:
-        for path in (
-            CONFIG_PATH,
-            CERTIFICATE_SUBSCRIBERS_PATH.parent,
-            _LIBEXEC,
-            _DROP_IN,
-        ):
+        for path in (LETSENCRYPT_CONFIG_PATH, _LIBEXEC, _DROP_IN):
             ensure_directory(str(path))
 
         def publisher_files() -> tuple[ManagedFile, ...]:

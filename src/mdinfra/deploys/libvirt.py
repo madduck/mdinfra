@@ -11,7 +11,7 @@ from pyinfra.context import host
 from pyinfra.facts.files import File
 from pyinfra.operations import apt, files, server, systemd
 
-from ..constants import CONFIG_PATH, LIBEXEC_PATH, RUNTIME_PATH
+from ..constants import LIBEXEC_PATH, RUNTIME_PATH
 from ..operations.files import ensure_directory, with_managed_header, write_template
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
@@ -21,8 +21,7 @@ if TYPE_CHECKING:
 
     from ..contexts.firewall import Firewall
 
-_CONFIG = CONFIG_PATH / "libvirt"
-_GUEST_DEFAULTS = str(_CONFIG / "libvirt-guests.local")
+_GUEST_DEFAULTS = "/etc/default/libvirt-guests.local"
 _HOOK_DIR = "/etc/libvirt/hooks"
 _DNSMASQ_DIR = "/etc/dnsmasq.d"
 _LIBEXEC = LIBEXEC_PATH / "libvirt"
@@ -52,7 +51,7 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     server via DHCP when Nmap is available. Store rules for this boot in
     ``/run/mdinfra/libvirt``.
 
-    Source ``/etc/mdinfra/libvirt/libvirt-guests.local`` at the top of the main
+    Source ``/etc/default/libvirt-guests.local`` at the top of the main
     defaults file. Later assignments take precedence.
 
     Args:
@@ -100,8 +99,6 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         f"{_HOOK_DIR}/network.d",
         "/etc/tmpfiles.d",
         _DNSMASQ_DIR,
-        str(CONFIG_PATH),
-        str(_CONFIG),
         str(RUNTIME_PATH),
         str(_DNSMASQ_RUNTIME),
     ):

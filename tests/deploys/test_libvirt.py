@@ -190,12 +190,14 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
         ("/etc/libvirt/hooks/network.d/forward-dns.py", "755"),
         ("/etc/tmpfiles.d/mdinfra-libvirt-dns.conf", "644"),
         ("/etc/dnsmasq.d/mdinfra-libvirt.conf", "644"),
-        ("/etc/mdinfra/libvirt/libvirt-guests.local", "644"),
+        ("/etc/default/libvirt-guests.local", "644"),
     ],
 )
 def test_installs_templates(path: str, mode: str) -> None:
     """Install executable hooks and read-only configuration files."""
-    assert f"chmod {mode} {path}" in _commands()
+    commands = _commands()
+    assert f"chmod {mode} {path}" in commands
+    assert all("/etc/mdinfra" not in cmd for cmd in commands)
 
 
 def test_creates_dns_servers_list_only_when_missing() -> None:
@@ -302,7 +304,7 @@ def test_sources_guest_defaults_at_top(tmp_path: Path, original: str) -> None:
         for command in commands
         if command.startswith('OUT="') and remote_path in command
     )
-    edit = edit.replace(remote_path, quote(str(path)))
+    edit = re.sub(rf"{re.escape(remote_path)}(?=\s|$)", quote(str(path)), edit)
     subprocess.run(  # nosec B603, B607
         ["sh", "-c", edit],
         check=True,
@@ -311,7 +313,7 @@ def test_sources_guest_defaults_at_top(tmp_path: Path, original: str) -> None:
     assert updated == (
         "# BEGIN PYINFRA BLOCK\n"
         "# Managed by mdinfra\n"
-        ". /etc/mdinfra/libvirt/libvirt-guests.local\n"
+        ". /etc/default/libvirt-guests.local\n"
         "# END PYINFRA BLOCK\n"
         f"{original}"
     )
@@ -330,7 +332,7 @@ def test_renders_guest_defaults_from_config(monkeypatch: pytest.MonkeyPatch) -> 
     def upload(
         self: FakeConnector, filename: Any, remote_filename: str, **kwargs: Any
     ) -> bool:
-        if remote_filename == "/etc/mdinfra/libvirt/libvirt-guests.local":
+        if remote_filename == "/etc/default/libvirt-guests.local":
             rendered.append(filename.getvalue())
         return original(self, filename, remote_filename, **kwargs)
 

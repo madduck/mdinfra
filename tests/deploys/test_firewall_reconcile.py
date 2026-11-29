@@ -65,7 +65,7 @@ def test_batch_writes_only_a_changed_last_file() -> None:
         first = _state()
         add_deploy(first, deploy)
         run_ops(first)
-        path = "/etc/mdinfra/nftables/ruleset.nft"
+        path = "/etc/nftables/mdinfra/ruleset.nft"
         expected = uploaded[path]
         contents = uploaded.copy()
         contents[path] = "# old wrapper\n"

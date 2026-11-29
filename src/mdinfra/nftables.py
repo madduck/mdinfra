@@ -17,7 +17,7 @@ from gettext import gettext as _
 from shlex import quote
 from typing import Any, Literal, Mapping
 
-from .constants import CONFIG_PATH, LIBEXEC_PATH, RUNTIME_PATH, STATE_PATH
+from .constants import LIBEXEC_PATH, RUNTIME_PATH, STATE_PATH
 from .util import ManagedFile
 
 AddressFamily = Literal["ip", "ip6", "inet"]
@@ -308,7 +308,7 @@ def policy_file(path: str, template: str, context: Mapping[str, Any]) -> Managed
 
 
 #: The directory that holds the managed nftables configuration.
-NFTABLES_DIR = str(CONFIG_PATH / "nftables")
+NFTABLES_DIR = "/etc/nftables/mdinfra"
 
 #: The directory that records the last policy applied on this boot.
 _RUNTIME = RUNTIME_PATH / "nftables"

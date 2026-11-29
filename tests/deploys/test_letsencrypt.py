@@ -20,7 +20,7 @@ from mdinfra.deploys import letsencrypt
 _LIBEXEC = "/usr/local/libexec/mdinfra/letsencrypt"
 _CERT_INFO = "/usr/local/bin/cert-info"
 _SYSTEMD = "/etc/systemd/system"
-_CONFIG = "/etc/mdinfra/letsencrypt"
+_CONFIG = "/etc/letsencrypt"
 _HOOK = f"{_LIBEXEC}/dehydrated-hook"
 _DOMAINS_PATH = f"{_CONFIG}/domains.txt"
 _HOME = "/var/lib/mdinfra/letsencrypt"
@@ -125,7 +125,7 @@ def test_deploy_installs_and_queues_the_service(
     assert info.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
     assert f'ISSUED = Path("{_HOME}/certs")' in info
     assert 'PUBLISHED = Path("/var/lib/mdinfra/certificates")' in info
-    assert 'SUBSCRIBERS = Path("/etc/mdinfra/certificates/subscribers.json")' in info
+    assert 'SUBSCRIBERS = Path("/etc/letsencrypt/subscribers.json")' in info
     assert f"chown root:root {_CERT_INFO}" in commands
     assert f"chmod 755 {_CERT_INFO}" in commands
     config = "/etc/dehydrated/conf.d/mdinfra.sh"
@@ -142,9 +142,12 @@ def test_deploy_installs_and_queues_the_service(
         "# Managed by mdinfra\n"
         "mail.example.org\nexample.org www.example.org\ngit.example.org"
     )
-    assert commands.index(f"mkdir -p {_CONFIG}") < commands.index(
-        f"chmod 644 {_DOMAINS_PATH}"
+    assert (
+        commands.index(f"mkdir -p {_CONFIG}")
+        < commands.index(f"chmod 644 {_DOMAINS_PATH}")
+        < commands.index(f"chmod 644 {config}")
     )
+    assert all("/etc/mdinfra" not in cmd for cmd in commands)
     assert f"chown root:root {_DOMAINS_PATH}" in commands
     service = deployed_files[f"{_SYSTEMD}/acmecert.service"]
     assert "User=acmecert" in service

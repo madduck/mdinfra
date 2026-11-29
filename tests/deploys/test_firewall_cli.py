@@ -70,6 +70,7 @@ def test_cli_orders_heterogeneous_hosts(
         f"{prefix}Restore the libvirt firewall integration after policy application"
     )
     write = f"{prefix}Write the complete firewall configuration"
+    assert "/etc/mdinfra" not in output
     assert "Apply the baseline firewall" not in output
     assert "firewall | " not in output
     assert apply in output
@@ -80,7 +81,7 @@ def test_cli_orders_heterogeneous_hosts(
     )
     assert len(hashes) == 4 and len(set(hashes)) == 1, hashes
     created = re.findall(
-        r"\[@fake/(\w+)\] +Will create /etc/mdinfra/nftables/include\.d/(\S+)",
+        r"\[@fake/(\w+)\] +Will create /etc/nftables/mdinfra/include\.d/(\S+)",
         output,
     )
     for filename, hosts in (
@@ -94,13 +95,13 @@ def test_cli_orders_heterogeneous_hosts(
         operations = re.findall(r"--> Starting operation: ([^\n]*)", output)
         names = [name.strip() for name in operations]
         assert names.count(f"{prefix}Install nftables") == 1
-        assert names.count(f"{prefix}Write /etc/mdinfra/nftables/baseline.nft") == 1
+        assert names.count(f"{prefix}Write /etc/nftables/mdinfra/baseline.nft") == 1
         assert names.count(write) == 1
         assert not any(
-            "Write /etc/mdinfra/nftables/include.d/" in name for name in names
+            "Write /etc/nftables/mdinfra/include.d/" in name for name in names
         )
         assert not any(
-            "Write /etc/mdinfra/nftables/ruleset.nft" in name for name in names
+            "Write /etc/nftables/mdinfra/ruleset.nft" in name for name in names
         )
         assert (
             names.index(f"{outer}mosh | Install mosh")

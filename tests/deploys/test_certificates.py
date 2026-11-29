@@ -26,7 +26,7 @@ _POSTFIX = "postfix@main.service"
 _ACCOUNT = "acmecert.service"
 _PUBLISH = "acmecert-publish.service"
 _SCRIPT = "/usr/local/libexec/mdinfra/certificates/publish"
-_SUBSCRIBERS = "/etc/mdinfra/certificates/subscribers.json"
+_SUBSCRIBERS = "/etc/letsencrypt/subscribers.json"
 _DATA = "/var/lib/mdinfra/certificates"
 _SYSTEMD = "/etc/systemd/system"
 RESPONSES = {
@@ -94,7 +94,7 @@ def test_context_installs_publication_before_queuing_renewal(
     installed: dict[str, str], host: Host
 ) -> None:
     """Install an ordered publisher and let dehydrated run without root."""
-    assert installed["/etc/mdinfra/letsencrypt/domains.txt"].splitlines() == [
+    assert installed["/etc/letsencrypt/domains.txt"].splitlines() == [
         "# Managed by mdinfra",
         f"{_WEB} www.example.org *.example.org",
         _MAIL,
@@ -115,7 +115,10 @@ def test_context_installs_publication_before_queuing_renewal(
         _MAIL: [_NGINX, _POSTFIX],
     }
     commands = cast(FakeConnector, host.connector).executed_commands
-    assert f"chmod 644 {_SUBSCRIBERS}" in commands
+    assert commands.index("mkdir -p /etc/letsencrypt") < commands.index(
+        f"chmod 644 {_SUBSCRIBERS}"
+    )
+    assert all("/etc/mdinfra" not in cmd for cmd in commands)
     assert f"chown root:root {_SUBSCRIBERS}" in commands
     queue = commands.index(f"systemctl start --no-block {_ACCOUNT}")
     assert commands.index(f"chmod 755 {_SCRIPT}") < queue

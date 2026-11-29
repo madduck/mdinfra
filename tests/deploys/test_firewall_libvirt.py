@@ -50,11 +50,11 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
     with patch.object(FakeConnector, "put_file", upload):
         add_deploy(state, deploy)
         run_ops(state)
-    rules = uploaded["/etc/mdinfra/nftables/include.d/20-libvirt.nft"]
+    rules = uploaded["/etc/nftables/mdinfra/include.d/20-libvirt.nft"]
     assert "table inet firewall" in rules
     assert "chain input_new" in rules
     assert ("elements" in rules) is bool(bridges)
-    assert "libvirt_ifaces" not in uploaded["/etc/mdinfra/nftables/baseline.nft"]
+    assert "libvirt_ifaces" not in uploaded["/etc/nftables/mdinfra/baseline.nft"]
     for bridge in bridges:
         assert f'"{bridge}"' in rules
     assert (
