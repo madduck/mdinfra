@@ -237,9 +237,9 @@ port number after the server name. Pass the update zone as `zone`. The TSIG key
 name must match the zone. TSIG is the method that signs the DNS updates. Get the
 Base64-encoded `tsig_key` from your secret store. Pass `hash_algo` if the key
 uses an algorithm other than `hmac-sha512`. The deploy stores these values in
-`/usr/local/libexec/mdinfra/letsencrypt/dehydrated-hook` as `root:acmecert` with
-mode `0750`. The hook sends the key to `nsupdate` on standard input. The domain
-list is in `/etc/letsencrypt/domains.txt`.
+`/etc/dehydrated/env` as `root:acmecert` with mode `0640`. The
+`nsupdate-wrapper` script reads that file and sends the key to `nsupdate` on
+standard input. The domain list is in `/etc/letsencrypt/domains.txt`.
 
 For each name, point its `_acme-challenge` CNAME to `<name>.<zone>.`. For
 example, point `_acme-challenge.www.example.org.` to

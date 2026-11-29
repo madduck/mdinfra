@@ -22,6 +22,8 @@ _CERT_INFO = "/usr/local/bin/cert-info"
 _SYSTEMD = "/etc/systemd/system"
 _CONFIG = "/etc/letsencrypt"
 _HOOK = f"{_LIBEXEC}/dehydrated-hook"
+_DNS_WRAPPER = f"{_LIBEXEC}/nsupdate-wrapper"
+_CREDENTIALS = "/etc/dehydrated/env"
 _DOMAINS_PATH = f"{_CONFIG}/domains.txt"
 _HOME = "/var/lib/mdinfra/letsencrypt"
 _LOG = "/var/log/mdinfra/letsencrypt"
@@ -29,6 +31,13 @@ _ACCOUNTS = f"{_HOME}/accounts"
 _REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
 _QUEUE_RENEWAL = "systemctl start --no-block acmecert.service"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
+_CREDENTIALS_TEXT = (
+    "# Managed by mdinfra\n"
+    "SERVER='102.0.2.53 53'\n"
+    "ZONE=validation.example.org.\n"
+    "TSIG_KEY='$(printf '\"'\"'literal secret'\"'\"')'\n"
+    "HASH_ALGO=hmac-sha512\n"
+)
 RESPONSES = {
     "fake_responses": {
         "uname -s": "Linux",
@@ -48,6 +57,7 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
     def upload(
         connector: FakeConnector, source: str | IOBase, dest: str, **kwargs: Any
     ) -> bool:
+        assert dest not in (_CREDENTIALS, _HOOK)
         assert isinstance(source, IOBase)
         source.seek(0)
         uploads[dest] = source.read()
@@ -59,9 +69,13 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         connector: FakeConnector, command: str | StringCommand, **kwargs: Any
     ) -> tuple[bool, CommandOutput]:
         if kwargs.get("_stdin"):
-            assert str(command).endswith(f'mv -fT -- "$tmp" {_HOOK}')
-            uploads[_HOOK] = kwargs["_stdin"]
+            path = str(command).rsplit(" ", 1)[1]
+            assert path in (_CREDENTIALS, _HOOK)
+            uploads[path] = kwargs["_stdin"]
             assert kwargs["_sudo"] is True
+            if path == _HOOK:
+                assert _DNS_WRAPPER in uploads
+                assert _CREDENTIALS in uploads
         if str(command) == _REGISTER:
             assert kwargs["_sudo"] is True
             assert kwargs["_sudo_user"] == "acmecert"
@@ -119,8 +133,11 @@ def test_deploy_installs_and_queues_the_service(
     assert f"chmod 755 {wrapper}" in commands
     assert f"chown root:root {wrapper}" in commands
     assert deployed_files[_HOOK].startswith("#!/bin/bash\n# Managed by mdinfra\n")
-    assert f"{_LIBEXEC}/nsupdate-wrapper" not in deployed_files
+    assert deployed_files[_DNS_WRAPPER].startswith("#!/bin/sh\n# Managed by mdinfra\n")
+    for script in (_HOOK, _DNS_WRAPPER):
+        assert f". {_CREDENTIALS}\n" in deployed_files[script]
     assert f"{_CONFIG}/env" not in deployed_files
+    assert deployed_files[_CREDENTIALS] == _CREDENTIALS_TEXT
     info = deployed_files[_CERT_INFO]
     assert info.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
     assert f'ISSUED = Path("{_HOME}/certs")' in info
@@ -166,10 +183,13 @@ def test_deploy_installs_and_queues_the_service(
         < commands.index("systemctl start acmecert.timer")
     )
     assert queued < commands.index("systemctl enable acmecert.timer")
-    assert any("chmod 0750" in cmd and "chgrp acmecert" in cmd for cmd in commands)
+    assert any("chmod 0640" in cmd and "chgrp acmecert" in cmd for cmd in commands)
+    assert any(
+        "chmod 0755" in cmd and cmd.endswith(f'"$tmp" {_HOOK}') for cmd in commands
+    )
     assert [
         path for path, text in deployed_files.items() if "literal secret" in text
-    ] == [_HOOK]
+    ] == [_CREDENTIALS]
     assert all("literal secret" not in cmd for cmd in commands)
     assert all(
         "literal secret" not in record.getMessage()
@@ -228,44 +248,36 @@ def test_deploy_skips_registration_only_for_a_directory(
 @pytest.mark.parametrize(
     ("user", "group", "mode", "hash_algo", "changed"),
     [
-        ("root", "acmecert", "-rwxr-x---", "hmac-sha512", False),
-        ("root", "acmecert", "-rwxr-x---", "hmac-sha256", True),
-        ("root", "acmecert", "-rwxr-xr-x", "hmac-sha512", True),
-        ("root", "root", "-rwxr-x---", "hmac-sha512", True),
-        ("acmecert", "acmecert", "-rwxr-x---", "hmac-sha512", True),
+        ("root", "acmecert", "-rw-r-----", "hmac-sha512", False),
+        ("root", "acmecert", "-rw-r-----", "hmac-sha256", True),
+        ("root", "acmecert", "-rw-r--r--", "hmac-sha512", True),
+        ("root", "root", "-rw-r-----", "hmac-sha512", True),
+        ("acmecert", "acmecert", "-rw-r-----", "hmac-sha512", True),
     ],
 )
-def test_deploy_preserves_matching_dns_hook(
+def test_deploy_preserves_matching_credentials(
     state: State,
     host: Host,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
     user: str,
     group: str,
     mode: str,
     hash_algo: str,
     changed: bool,
 ) -> None:
-    """Replace the hook only if its contents or permissions differ."""
-    templates = tmp_path / "templates" / "letsencrypt"
-    templates.mkdir(parents=True)
-    (templates / "dehydrated-hook.j2").write_text(
-        "#!/bin/bash\nHASH_ALGO={{ hash_algo }}\n", encoding="utf-8"
-    )
-    monkeypatch.chdir(tmp_path)
-    contents = "#!/bin/bash\n# Managed by mdinfra\nHASH_ALGO=hmac-sha512\n"
+    """Replace the credential file only if its contents or permissions differ."""
     connector = cast(FakeConnector, host.connector)
     responses = connector.data["fake_responses"]
     monkeypatch.setitem(
         responses,
-        f"! (test -e {_HOOK} ",
+        f"! (test -e {_CREDENTIALS} ",
         f"user={user} group={group} mode={mode} "
-        f"atime=1 mtime=1 ctime=1 size={len(contents)} '{_HOOK}'",
+        f"atime=1 mtime=1 ctime=1 size={len(_CREDENTIALS_TEXT)} '{_CREDENTIALS}'",
     )
     monkeypatch.setitem(
         responses,
-        f"sha256sum < {_HOOK}",
-        f"{sha256(contents.encode()).hexdigest()}  -",
+        f"sha256sum < {_CREDENTIALS}",
+        f"{sha256(_CREDENTIALS_TEXT.encode()).hexdigest()}  -",
     )
     add_deploy(
         state,
@@ -278,7 +290,7 @@ def test_deploy_preserves_matching_dns_hook(
         immediate=False,
     )
     run_ops(state)
-    assert any("chmod 0750" in cmd for cmd in connector.executed_commands) == changed
+    assert any("chmod 0640" in cmd for cmd in connector.executed_commands) == changed
 
 
 def test_wrapper_uses_packaged_config(
@@ -305,11 +317,17 @@ def test_wrapper_uses_packaged_config(
 
 @pytest.fixture
 def installed_hook(deployed_files: dict[str, str], tmp_path: Path) -> Path:
-    """Install the rendered hook without any companion files."""
-    hook = tmp_path / "dehydrated-hook"
-    hook.write_text(deployed_files[_HOOK], encoding="utf-8")
-    hook.chmod(0o750)
-    return hook
+    """Install the rendered hook and its companion files in a temporary directory."""
+    credentials = tmp_path / "credentials"
+    credentials.write_text(deployed_files[_CREDENTIALS], encoding="utf-8")
+    for path in (_HOOK, _DNS_WRAPPER):
+        script = tmp_path / Path(path).name
+        script.write_text(
+            deployed_files[path].replace(_CREDENTIALS, str(credentials)),
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+    return tmp_path / "dehydrated-hook"
 
 
 def test_hook_does_not_copy_issued_files(

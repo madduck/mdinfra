@@ -34,6 +34,7 @@ from ..util import ManagedFile, get_template_loader
 
 _DEPLOY_NAME = "letsencrypt"
 _DOMAINS = str(LETSENCRYPT_CONFIG_PATH / "domains.txt")
+_CREDENTIALS = "/etc/dehydrated/env"
 _HOME = str(STATE_PATH / "letsencrypt")
 _LOG = str(LOG_PATH / "letsencrypt")
 _LIBEXEC = LIBEXEC_PATH / "letsencrypt"
@@ -42,26 +43,28 @@ CERTS_DIR = f"{_HOME}/certs"
 
 
 @operation()
-def _write_dns_hook(render: Callable[[], str]) -> Generator[StringCommand]:
-    """Install the hook without a text diff because it contains a secret."""
-    contents = with_managed_header(render(), insert_after_line=1)
-    current = host.get_fact(File, path=_HOOK)
+def _write_without_diff(
+    *, path: str, render: Callable[[], str], group: str, mode: str, header_line: int = 0
+) -> Generator[StringCommand]:
+    """Replace a file atomically without displaying its old or new contents."""
+    contents = with_managed_header(render(), insert_after_line=header_line)
+    current = host.get_fact(File, path=path)
     if (
         current
         and current["user"] == "root"
-        and current["group"] == "acmecert"
-        and current["mode"] == 750
-        and host.get_fact(Sha256File, path=_HOOK)
+        and current["group"] == group
+        and current["mode"] == int(mode)
+        and host.get_fact(Sha256File, path=path)
         == sha256(contents.encode()).hexdigest()
     ):
         return
 
     # Keep the secret off the command line and protect it before publishing it.
     yield StringCommand(
-        f"tmp=$(mktemp {_HOOK}.XXXXXX) && "
+        f"tmp=$(mktemp {quote(path)}.XXXXXX) && "
         "trap 'rm -f -- \"$tmp\"' EXIT && "
-        'cat > "$tmp" && chgrp acmecert "$tmp" && chmod 0750 "$tmp" && '
-        f'mv -fT -- "$tmp" {_HOOK}',
+        f'cat > "$tmp" && chgrp {quote(group)} "$tmp" && chmod {quote(mode)} "$tmp" && '
+        f'mv -fT -- "$tmp" {quote(path)}',
         _stdin=contents,
     )
 
@@ -153,6 +156,24 @@ def _schedule_issuance(
     ensure_directory(str(_LIBEXEC))
     ensure_directory(str(LETSENCRYPT_CONFIG_PATH))
 
+    def render_credentials() -> str:
+        values = {
+            "SERVER": server,
+            "ZONE": zone,
+            "TSIG_KEY": tsig_key,
+            "HASH_ALGO": hash_algo,
+        }
+        return "".join(f"{key}={quote(value)}\n" for key, value in values.items())
+
+    _write_without_diff(
+        path=_CREDENTIALS,
+        render=render_credentials,
+        group="acmecert",
+        mode="0640",
+        name=_("Install DNS update credentials"),
+        _sudo=True,
+    )
+
     def managed_files() -> tuple[ManagedFile, ...]:
         fqdn: str = host.get_fact(Hostname, fqdn=True, _sudo=False)
         return (
@@ -160,6 +181,15 @@ def _schedule_issuance(
                 f"{_LIBEXEC}/dehydrated-wrapper",
                 "letsencrypt/dehydrated-wrapper.j2",
                 {"log_dir": _LOG},
+                "0755",
+                "root",
+                "root",
+                insert_after_line=1,
+            ),
+            ManagedFile(
+                f"{_LIBEXEC}/nsupdate-wrapper",
+                "letsencrypt/nsupdate-wrapper.j2",
+                {"env_path": _CREDENTIALS},
                 "0755",
                 "root",
                 "root",
@@ -218,14 +248,16 @@ def _schedule_issuance(
             loader=get_template_loader(), autoescape=False, keep_trailing_newline=True
         )
         return env.get_template("letsencrypt/dehydrated-hook.j2").render(
-            server=quote(server),
-            zone=quote(zone),
-            tsig_key=quote(tsig_key),
-            hash_algo=quote(hash_algo),
+            env_path=_CREDENTIALS,
         )
 
-    _write_dns_hook(
+    # An existing hook can contain credentials. Replace it before widening access.
+    _write_without_diff(
+        path=_HOOK,
         render=render_dns_hook,
+        mode="0755",
+        group="root",
+        header_line=1,
         name=_("Install the DNS update hook"),
         _sudo=True,
     )

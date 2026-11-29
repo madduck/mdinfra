@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+. {{ env_path }}
+
+# Give nsupdate the key on stdin so it does not appear in the process list.
+{
+  printf 'key %s:%s %s\n' "$HASH_ALGO" "$ZONE" "$TSIG_KEY"
+  cat
+} | nsupdate -v
