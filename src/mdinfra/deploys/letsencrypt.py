@@ -5,6 +5,7 @@ from gettext import gettext as _
 from hashlib import sha256
 from shlex import quote
 
+from jinja2 import Environment
 from pyinfra.api.command import StringCommand
 from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import operation
@@ -29,38 +30,38 @@ from ..operations.files import (
     write_template,
 )
 from ..operations.systemd import reload_if_changed
-from ..util import ManagedFile
+from ..util import ManagedFile, get_template_loader
 
 _DEPLOY_NAME = "letsencrypt"
 _CONFIG = CONFIG_PATH / "letsencrypt"
-_ENV = _CONFIG / "env"
 _HOME = str(STATE_PATH / "letsencrypt")
 _LOG = str(LOG_PATH / "letsencrypt")
 _LIBEXEC = LIBEXEC_PATH / "letsencrypt"
+_HOOK = str(_LIBEXEC / "dehydrated-hook")
 CERTS_DIR = f"{_HOME}/certs"
 
 
 @operation()
-def _write_credentials(render: Callable[[], str]) -> Generator[StringCommand]:
-    """Compare credentials by checksum and install them without a text diff."""
-    contents = with_managed_header(render())
-    current = host.get_fact(File, path=str(_ENV))
+def _write_dns_hook(render: Callable[[], str]) -> Generator[StringCommand]:
+    """Install the hook without a text diff because it contains a secret."""
+    contents = with_managed_header(render(), insert_after_line=1)
+    current = host.get_fact(File, path=_HOOK)
     if (
         current
         and current["user"] == "root"
         and current["group"] == "acmecert"
-        and current["mode"] == 640
-        and host.get_fact(Sha256File, path=str(_ENV))
+        and current["mode"] == 750
+        and host.get_fact(Sha256File, path=_HOOK)
         == sha256(contents.encode()).hexdigest()
     ):
         return
 
     # Keep the secret off the command line and protect it before publishing it.
     yield StringCommand(
-        f"tmp=$(mktemp {_ENV}.XXXXXX) && "
+        f"tmp=$(mktemp {_HOOK}.XXXXXX) && "
         "trap 'rm -f -- \"$tmp\"' EXIT && "
-        'cat > "$tmp" && chgrp acmecert "$tmp" && chmod 0640 "$tmp" && '
-        f'mv -fT -- "$tmp" {_ENV}',
+        'cat > "$tmp" && chgrp acmecert "$tmp" && chmod 0750 "$tmp" && '
+        f'mv -fT -- "$tmp" {_HOOK}',
         _stdin=contents,
     )
 
@@ -156,21 +157,14 @@ def _schedule_issuance(
         fqdn: str = host.get_fact(Hostname, fqdn=True, _sudo=False)
         domains_path = str(_CONFIG / "domains.txt")
         return (
-            *(
-                ManagedFile(
-                    f"{_LIBEXEC}/{script}",
-                    f"letsencrypt/{script}.j2",
-                    {"env_path": _ENV, "log_dir": _LOG},
-                    "0755",
-                    "root",
-                    "root",
-                    insert_after_line=1,
-                )
-                for script in (
-                    "dehydrated-wrapper",
-                    "dehydrated-hook",
-                    "nsupdate-wrapper",
-                )
+            ManagedFile(
+                f"{_LIBEXEC}/dehydrated-wrapper",
+                "letsencrypt/dehydrated-wrapper.j2",
+                {"log_dir": _LOG},
+                "0755",
+                "root",
+                "root",
+                insert_after_line=1,
             ),
             ManagedFile(
                 "/usr/local/bin/cert-info",
@@ -192,7 +186,7 @@ def _schedule_issuance(
                     "contact_email": quote(f"root@{fqdn}"),
                     "domains_path": domains_path,
                     "base_dir": _HOME,
-                    "hook_path": _LIBEXEC / "dehydrated-hook",
+                    "hook_path": _HOOK,
                 },
                 "0644",
                 "root",
@@ -219,18 +213,21 @@ def _schedule_issuance(
         _sudo=True,
     )
 
-    def render_credentials() -> str:
-        values = {
-            "SERVER": server,
-            "ZONE": zone,
-            "TSIG_KEY": tsig_key,
-            "HASH_ALGO": hash_algo,
-        }
-        return "".join(f"{key}={quote(value)}\n" for key, value in values.items())
+    def render_dns_hook() -> str:
+        # Quote values for the shell rather than escaping them for HTML.
+        env = Environment(  # nosec B701
+            loader=get_template_loader(), autoescape=False, keep_trailing_newline=True
+        )
+        return env.get_template("letsencrypt/dehydrated-hook.j2").render(
+            server=quote(server),
+            zone=quote(zone),
+            tsig_key=quote(tsig_key),
+            hash_algo=quote(hash_algo),
+        )
 
-    _write_credentials(
-        render=render_credentials,
-        name=_("Install DNS update credentials"),
+    _write_dns_hook(
+        render=render_dns_hook,
+        name=_("Install the DNS update hook"),
         _sudo=True,
     )
 

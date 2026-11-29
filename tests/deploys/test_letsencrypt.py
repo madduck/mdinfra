@@ -21,7 +21,7 @@ _LIBEXEC = "/usr/local/libexec/mdinfra/letsencrypt"
 _CERT_INFO = "/usr/local/bin/cert-info"
 _SYSTEMD = "/etc/systemd/system"
 _CONFIG = "/etc/mdinfra/letsencrypt"
-_ENV = f"{_CONFIG}/env"
+_HOOK = f"{_LIBEXEC}/dehydrated-hook"
 _DOMAINS_PATH = f"{_CONFIG}/domains.txt"
 _HOME = "/var/lib/mdinfra/letsencrypt"
 _LOG = "/var/log/mdinfra/letsencrypt"
@@ -29,14 +29,6 @@ _ACCOUNTS = f"{_HOME}/accounts"
 _REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
 _QUEUE_RENEWAL = "systemctl start --no-block acmecert.service"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
-_QUOTED_TSIG = "TSIG_KEY='$(printf '\"'\"'literal secret'\"'\"')'"
-_ENV_CONTENT = (
-    "# Managed by mdinfra\n"
-    "SERVER='102.0.2.53 53'\n"
-    "ZONE=validation.example.org.\n"
-    f"{_QUOTED_TSIG}\n"
-    "HASH_ALGO=hmac-sha512\n"
-)
 RESPONSES = {
     "fake_responses": {
         "uname -s": "Linux",
@@ -67,13 +59,15 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
         connector: FakeConnector, command: str | StringCommand, **kwargs: Any
     ) -> tuple[bool, CommandOutput]:
         if kwargs.get("_stdin"):
-            uploads[_ENV] = kwargs["_stdin"]
+            assert str(command).endswith(f'mv -fT -- "$tmp" {_HOOK}')
+            uploads[_HOOK] = kwargs["_stdin"]
             assert kwargs["_sudo"] is True
         if str(command) == _REGISTER:
             assert kwargs["_sudo"] is True
             assert kwargs["_sudo_user"] == "acmecert"
             assert "/etc/dehydrated/conf.d/mdinfra.sh" in uploads
             assert _DOMAINS_PATH in uploads
+            assert _HOOK in uploads
             assert f"{_SYSTEMD}/acmecert.timer" not in uploads
         if str(command) == _QUEUE_RENEWAL:
             assert f"{_SYSTEMD}/acmecert.service" in uploads
@@ -120,13 +114,13 @@ def test_deploy_installs_and_queues_the_service(
         )
         for cmd in commands
     )
-    for script in ("dehydrated-wrapper", "dehydrated-hook", "nsupdate-wrapper"):
-        path = f"{_LIBEXEC}/{script}"
-        first, second, *_ = deployed_files[path].splitlines()
-        assert first.startswith("#!")
-        assert second == "# Managed by mdinfra"
-        assert f"chmod 755 {path}" in commands
-        assert f"chown root:root {path}" in commands
+    wrapper = f"{_LIBEXEC}/dehydrated-wrapper"
+    assert deployed_files[wrapper].startswith("#!/bin/sh\n# Managed by mdinfra\n")
+    assert f"chmod 755 {wrapper}" in commands
+    assert f"chown root:root {wrapper}" in commands
+    assert deployed_files[_HOOK].startswith("#!/bin/bash\n# Managed by mdinfra\n")
+    assert f"{_LIBEXEC}/nsupdate-wrapper" not in deployed_files
+    assert f"{_CONFIG}/env" not in deployed_files
     info = deployed_files[_CERT_INFO]
     assert info.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
     assert f'ISSUED = Path("{_HOME}/certs")' in info
@@ -141,8 +135,6 @@ def test_deploy_installs_and_queues_the_service(
     assert 'CERTDIR="$BASEDIR/certs"' in deployed_files[config]
     assert f'HOOK="{_LIBEXEC}/dehydrated-hook"' in deployed_files[config]
     assert f'LOGDIR="{_LOG}"' in deployed_files[f"{_LIBEXEC}/dehydrated-wrapper"]
-    for script in ("dehydrated-hook", "nsupdate-wrapper"):
-        assert f". {_ENV}\n" in deployed_files[f"{_LIBEXEC}/{script}"]
     assert "CHALLENGETYPE=dns-01" in deployed_files[config]
     assert f"DOMAINS_TXT={_DOMAINS_PATH}" in deployed_files[config]
     assert f"chmod 644 {config}" in commands
@@ -171,12 +163,15 @@ def test_deploy_installs_and_queues_the_service(
         < commands.index("systemctl start acmecert.timer")
     )
     assert queued < commands.index("systemctl enable acmecert.timer")
-    assert deployed_files[_ENV] == _ENV_CONTENT
-    assert any("chmod 0640" in cmd and "chgrp acmecert" in cmd for cmd in commands)
-    assert _EXAMPLE_TSIG not in "\n".join(commands)
+    assert any("chmod 0750" in cmd and "chgrp acmecert" in cmd for cmd in commands)
+    assert [
+        path for path, text in deployed_files.items() if "literal secret" in text
+    ] == [_HOOK]
+    assert all("literal secret" not in cmd for cmd in commands)
     assert all(
         "literal secret" not in record.getMessage()
-        for record in caplog.get_records("setup")
+        for phase in ("setup", "call")
+        for record in caplog.get_records(phase)
     )
 
 
@@ -230,36 +225,44 @@ def test_deploy_skips_registration_only_for_a_directory(
 @pytest.mark.parametrize(
     ("user", "group", "mode", "hash_algo", "changed"),
     [
-        ("root", "acmecert", "-rw-r-----", "hmac-sha512", False),
-        ("root", "acmecert", "-rw-r-----", "hmac-sha256", True),
-        ("root", "acmecert", "-rw-r--r--", "hmac-sha512", True),
-        ("root", "root", "-rw-r-----", "hmac-sha512", True),
-        ("acmecert", "acmecert", "-rw-r-----", "hmac-sha512", True),
+        ("root", "acmecert", "-rwxr-x---", "hmac-sha512", False),
+        ("root", "acmecert", "-rwxr-x---", "hmac-sha256", True),
+        ("root", "acmecert", "-rwxr-xr-x", "hmac-sha512", True),
+        ("root", "root", "-rwxr-x---", "hmac-sha512", True),
+        ("acmecert", "acmecert", "-rwxr-x---", "hmac-sha512", True),
     ],
 )
-def test_deploy_preserves_matching_credentials(
+def test_deploy_preserves_matching_dns_hook(
     state: State,
     host: Host,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     user: str,
     group: str,
     mode: str,
     hash_algo: str,
     changed: bool,
 ) -> None:
-    """Replace the file only if its contents or permissions differ."""
+    """Replace the hook only if its contents or permissions differ."""
+    templates = tmp_path / "templates" / "letsencrypt"
+    templates.mkdir(parents=True)
+    (templates / "dehydrated-hook.j2").write_text(
+        "#!/bin/bash\nHASH_ALGO={{ hash_algo }}\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    contents = "#!/bin/bash\n# Managed by mdinfra\nHASH_ALGO=hmac-sha512\n"
     connector = cast(FakeConnector, host.connector)
     responses = connector.data["fake_responses"]
     monkeypatch.setitem(
         responses,
-        f"! (test -e {_ENV} ",
+        f"! (test -e {_HOOK} ",
         f"user={user} group={group} mode={mode} "
-        f"atime=1 mtime=1 ctime=1 size={len(_ENV_CONTENT)} '{_ENV}'",
+        f"atime=1 mtime=1 ctime=1 size={len(contents)} '{_HOOK}'",
     )
     monkeypatch.setitem(
         responses,
-        f"sha256sum < {_ENV}",
-        f"{sha256(_ENV_CONTENT.encode()).hexdigest()}  -",
+        f"sha256sum < {_HOOK}",
+        f"{sha256(contents.encode()).hexdigest()}  -",
     )
     add_deploy(
         state,
@@ -269,9 +272,10 @@ def test_deploy_preserves_matching_credentials(
         tsig_key=_EXAMPLE_TSIG,
         domains=["www.example.org"],
         hash_algo=hash_algo,
+        immediate=False,
     )
     run_ops(state)
-    assert any("chmod 0640" in cmd for cmd in connector.executed_commands) == changed
+    assert any("chmod 0750" in cmd for cmd in connector.executed_commands) == changed
 
 
 def test_wrapper_uses_packaged_config(
@@ -296,18 +300,19 @@ def test_wrapper_uses_packaged_config(
     ]
 
 
+@pytest.fixture
+def installed_hook(deployed_files: dict[str, str], tmp_path: Path) -> Path:
+    """Install the rendered hook without any companion files."""
+    hook = tmp_path / "dehydrated-hook"
+    hook.write_text(deployed_files[_HOOK], encoding="utf-8")
+    hook.chmod(0o750)
+    return hook
+
+
 def test_hook_does_not_copy_issued_files(
-    deployed_files: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    installed_hook: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Leave publication to the service rather than the unprivileged hook."""
-    credentials = tmp_path / "credentials"
-    credentials.touch()
-    hook = tmp_path / "dehydrated-hook"
-    hook.write_text(
-        deployed_files[f"{_LIBEXEC}/{hook.name}"].replace(_ENV, str(credentials)),
-        encoding="utf-8",
-    )
-    hook.chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
     files = [
         tmp_path / f"{name}.pem" for name in ("privkey", "cert", "fullchain", "chain")
@@ -316,7 +321,7 @@ def test_hook_does_not_copy_issued_files(
         file.touch()
 
     run(  # nosec B603
-        [str(hook), "deploy_cert", "example.org", *map(str, files), "1"],
+        [str(installed_hook), "deploy_cert", "example.org", *map(str, files), "1"],
         check=True,
         timeout=5,
     )
@@ -327,25 +332,13 @@ def test_hook_does_not_copy_issued_files(
     ("hook", "operation"), [("deploy_challenge", "add"), ("clean_challenge", "delete")]
 )
 def test_dns_hook_updates_only_its_challenge_records(
-    deployed_files: dict[str, str],
+    installed_hook: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     hook: str,
     operation: str,
 ) -> None:
-    """Send the TSIG key on stdin and use the delegated record for each domain."""
-    credentials = tmp_path / "credentials"
-    credentials.write_text(
-        _ENV_CONTENT.replace(_QUOTED_TSIG, "TSIG_KEY=dGVzdA=="),
-        encoding="utf-8",
-    )
-    for name in ("dehydrated-hook", "nsupdate-wrapper"):
-        script = tmp_path / name
-        script.write_text(
-            deployed_files[f"{_LIBEXEC}/{name}"].replace(_ENV, str(credentials)),
-            encoding="utf-8",
-        )
-        script.chmod(0o755)
+    """Send the literal TSIG key on stdin and use the delegated DNS records."""
     fake = tmp_path / "nsupdate"
     fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\ncat\n', encoding="utf-8")
     fake.chmod(0o755)
@@ -353,7 +346,7 @@ def test_dns_hook_updates_only_its_challenge_records(
 
     result = run(  # nosec B603
         [
-            str(tmp_path / "dehydrated-hook"),
+            str(installed_hook),
             hook,
             "www.example.org",
             "unused",
@@ -370,7 +363,7 @@ def test_dns_hook_updates_only_its_challenge_records(
     update = f"update {operation}"
     assert result.stdout.splitlines() == [
         "-v",
-        "key hmac-sha512:validation.example.org. dGVzdA==",
+        f"key hmac-sha512:validation.example.org. {_EXAMPLE_TSIG}",
         "server 102.0.2.53 53",
         "zone validation.example.org.",
         f'{update} www.example.org.validation.example.org. 120 IN TXT "token-one"',

@@ -1,10 +1,11 @@
 #!/bin/bash
 set -eu
 
-NSUPDATE="${0%/*}/nsupdate-wrapper"
+SERVER={{ server }}
+ZONE={{ zone }}
+TSIG_KEY={{ tsig_key }}
+HASH_ALGO={{ hash_algo }}
 TTL=120
-
-. {{ env_path }}
 
 deploy_challenge() {
   local DOMAIN="${1}" TOKEN_FILENAME="${2}" TOKEN_VALUE="${3}"
@@ -218,7 +219,11 @@ _make_nsupdate_script() {
 _nsupdate() {
   local script
   script="$(_make_nsupdate_script "$@")" || return 1
-  printf '%s\n' "$script" | "$NSUPDATE"
+  # Give nsupdate the key on stdin so it does not appear in the process list.
+  {
+    printf 'key %s:%s %s\n' "$HASH_ALGO" "$ZONE" "$TSIG_KEY"
+    printf '%s\n' "$script"
+  } | nsupdate -v
 }
 
 HANDLER="$1"
