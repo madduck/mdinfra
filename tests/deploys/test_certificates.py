@@ -18,7 +18,7 @@ from mdinfra.contexts.certificates import Certificates
 
 _WEB = "example.org"
 _MAIL = "mail.example.org"
-_UNUSED = "other.example.org"
+_UNSUBSCRIBED = "host.example.org"
 _NGINX = "nginx.service"
 _DOVECOT = "dovecot.service"
 _POSTFIX = "postfix@main.service"
@@ -46,8 +46,8 @@ def _certificates(*, immediate: bool = True) -> Certificates:
 
 
 @pytest.fixture
-def installed(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    """Schedule independent subscribers and capture the files for the host."""
+def uploads(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """Capture the files uploaded to the fake host."""
     uploads: dict[str, str] = {}
     put_file = FakeConnector.put_file
 
@@ -60,13 +60,21 @@ def installed(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         assert kwargs["_sudo"] is True
         return put_file(connector, source, dest, **kwargs)
 
+    monkeypatch.setattr(FakeConnector, "put_file", upload)
+    return uploads
+
+
+@pytest.fixture
+def installed(state: State, uploads: dict[str, str]) -> dict[str, str]:
+    """Install certificates with and without service subscribers."""
+
     def configure() -> None:
         group = getgrgid(getgid()).gr_name
         with _certificates() as certs:
             certs.issue(_WEB, "www.example.org", "*.example.org", group=group)
             certs.issue(_WEB, "www.example.org", "*.example.org", group=group)
             certs.issue(_MAIL, group=group)
-            certs.issue(_UNUSED)
+            certs.issue(_UNSUBSCRIBED, group=group)
             web = certs.use(_WEB, service=_NGINX)
             assert certs.use(_WEB, service=_NGINX) == web
             assert certs.use(_WEB, service=_DOVECOT) == web
@@ -75,7 +83,6 @@ def installed(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
             certs.use(_MAIL, service=_NGINX)
             certs.use(_MAIL, service=_POSTFIX)
 
-    monkeypatch.setattr(FakeConnector, "put_file", upload)
     add_deploy(state, configure)
     run_ops(state)
     return uploads
@@ -89,7 +96,7 @@ def test_context_installs_publication_before_queuing_renewal(
         "# Managed by mdinfra",
         f"{_WEB} www.example.org *.example.org",
         _MAIL,
-        _UNUSED,
+        _UNSUBSCRIBED,
     ]
     assert "User=acmecert" in installed[f"{_SYSTEMD}/{_ACCOUNT}"]
     assert (
@@ -257,17 +264,42 @@ def publisher(
     return Publisher(tmp_path, installed, monkeypatch)
 
 
+def test_publish_a_host_certificate_without_subscribers(
+    state: State,
+    uploads: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Publish the host certificate and its renewals without queuing any reloads."""
+
+    def configure() -> None:
+        with _certificates() as certs:
+            certs.issue(_UNSUBSCRIBED, group=getgrgid(getgid()).gr_name)
+
+    add_deploy(state, configure)
+    run_ops(state)
+    publisher = Publisher(tmp_path, uploads, monkeypatch)
+    current = publisher.state / _UNSUBSCRIBED / "current"
+    for serial in (1, 2):
+        publisher.issue(_UNSUBSCRIBED, serial)
+        publisher.publish()
+        assert (current / "fullchain.pem").read_text() == f"chain {serial}"
+        assert (current / "privkey.pem").read_text() == f"key {serial}"
+        assert not publisher.log.exists()
+        assert list((publisher.state / ".pending").iterdir()) == []
+
+
 def test_publish_only_changed_certificates_and_reload_only_subscribers(
     publisher: Publisher,
 ) -> None:
     """Select both files before reload and notify each active subscriber once."""
     publisher.publish()
     assert not publisher.log.exists()
-    for name in (_WEB, _MAIL, _UNUSED):
+    for name in (_WEB, _MAIL, _UNSUBSCRIBED):
         publisher.issue(name, 1)
     publisher.publish()
     assert publisher.reloads == [_DOVECOT, _NGINX]
-    assert not (publisher.state / _UNUSED).exists()
+    assert (publisher.state / _UNSUBSCRIBED / "current").is_symlink()
 
     current = publisher.state / _WEB / "current"
     first = current.readlink()

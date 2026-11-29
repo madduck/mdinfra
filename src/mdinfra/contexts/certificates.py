@@ -51,7 +51,7 @@ class Certificate:
 
 class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
     """
-    Issue certificates with dehydrated and notify subscribed services.
+    Issue and publish certificates, then notify subscribed services.
 
     Schedule publisher setup under ``certificates`` before renewal setup under
     ``letsencrypt``.
@@ -87,6 +87,8 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
 
     def issue(self, name: str, *alt_names: str, group: str = "root") -> None:
         """Declare one certificate and who can read its published files.
+
+        The publisher installs the files even if no service subscribes.
 
         Args:
             name: Lowercase primary DNS name without a wildcard.
@@ -140,8 +142,8 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
 
         def publisher_files() -> tuple[ManagedFile, ...]:
             certificates = [
-                join((name, self._fragments[name][1], *sorted(units)))
-                for name, units in sorted(self._subscribers.items())
+                join((name, group, *sorted(self._subscribers.get(name, ()))))
+                for name, (_, group) in sorted(self._fragments.items())
             ]
             services = {unit for units in self._subscribers.values() for unit in units}
             return (

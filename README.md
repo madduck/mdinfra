@@ -185,10 +185,11 @@ separate result for each host.
 ### Let's Encrypt certificates
 
 Use `mdinfra.contexts.certificates.Certificates` in a deploy for a Debian host
-that runs systemd. Declare each certificate once with `issue()`. Call `use()`
-for each service that needs it. Pass the returned `Certificate` to the daemon’s
-configuration template. Use `tls.fullchain` for the chain and `tls.private_key`
-for the key.
+that runs systemd. Declare each certificate once with `issue()`. The publisher
+installs the files even if no service subscribes. Call `use()` for each service
+that needs a reload when the certificate changes. Pass the returned
+`Certificate` to the daemon’s configuration template. Use `tls.fullchain` for
+the chain and `tls.private_key` for the key.
 
 ```python
 from pyinfra.operations import files
@@ -263,7 +264,8 @@ host. To retry publication without requesting certificates, run
 
 If you only need issuance, use `mdinfra.deploys.letsencrypt.ensure()` with the
 same DNS arguments. Pass one string or list of names per certificate in
-`domains`. This deploy does not configure any service subscriptions.
+`domains`. This deploy does not publish the certificates or configure service
+subscriptions.
 
 To list certificates on the target host, run
 `sudo /usr/local/bin/letsencrypt-cert-info`. The command prints a JSON array. It
