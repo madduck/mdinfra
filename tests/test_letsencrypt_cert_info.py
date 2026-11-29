@@ -53,7 +53,7 @@ def _certificate(cn: str | None, *, names: bool = False, end: datetime = _END) -
 @pytest.fixture
 def script(tmp_path: Path) -> Path:
     """Render the installed command for two temporary certificate stores."""
-    script = tmp_path / "letsencrypt-cert-info"
+    script = tmp_path / "cert-info"
     script.write_text(
         template_env.get_template("letsencrypt/cert-info.py.j2").render(
             issued_dir=str(tmp_path / "issued"),

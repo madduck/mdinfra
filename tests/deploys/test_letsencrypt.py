@@ -18,7 +18,8 @@ from pyinfra.connectors.util import CommandOutput
 from mdinfra.deploys import letsencrypt
 
 _LIBEXEC = "/usr/local/libexec/mdinfra/letsencrypt"
-_CERT_INFO = "/usr/local/bin/letsencrypt-cert-info"
+_CERT_INFO = "/usr/local/bin/cert-into"
+_PREVIOUS_CERT_INFO = "/usr/local/bin/letsencrypt-cert-info"
 _SYSTEMD = "/etc/systemd/system"
 _CONFIG = "/etc/mdinfra/letsencrypt"
 _ENV = f"{_CONFIG}/env"
@@ -47,7 +48,9 @@ RESPONSES = {
 
 
 @pytest.fixture
-def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+def deployed_files(
+    state: State, host: Host, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, str]:
     """Capture the files that the deploy sends to a fake host."""
     uploads: dict[str, str] = {}
     original_upload = FakeConnector.put_file
@@ -82,6 +85,13 @@ def deployed_files(state: State, monkeypatch: pytest.MonkeyPatch) -> dict[str, s
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
     monkeypatch.setattr(FakeConnector, "run_shell_command", run_command)
+    connector = cast(FakeConnector, host.connector)
+    monkeypatch.setitem(
+        connector.data["fake_responses"],
+        f"! (test -e {_PREVIOUS_CERT_INFO} ",
+        "user=root group=root mode=-rwxr-xr-x "
+        f"atime=1 mtime=1 ctime=1 size=1 '{_PREVIOUS_CERT_INFO}'",
+    )
     state.config.DIFF = True
     add_deploy(
         state,
@@ -131,8 +141,11 @@ def test_deploy_installs_and_queues_the_service(
     assert info.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
     assert f'ISSUED = Path("{_HOME}/certs")' in info
     assert 'PUBLISHED = Path("/var/lib/mdinfra/certificates")' in info
-    assert f"chmod 755 {_CERT_INFO}" in commands
     assert f"chown root:root {_CERT_INFO}" in commands
+    assert commands.index(f"chmod 755 {_CERT_INFO}") < commands.index(
+        f"rm -f {_PREVIOUS_CERT_INFO}"
+    )
+    assert _PREVIOUS_CERT_INFO not in deployed_files
     config = "/etc/dehydrated/conf.d/mdinfra.sh"
     assert "CONTACT_EMAIL=root@host.example.org" in deployed_files[config]
     assert f"BASEDIR={_HOME}" in deployed_files[config]

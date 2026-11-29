@@ -10,7 +10,7 @@ from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import operation
 from pyinfra.context import host
 from pyinfra.facts.files import Directory, File, Sha256File
-from pyinfra.operations import apt, systemd
+from pyinfra.operations import apt, files, systemd
 from pyinfra.operations import server as server_ops
 
 from ..constants import (
@@ -90,7 +90,7 @@ def ensure(
     `/var/lib/mdinfra/letsencrypt/accounts` does not exist as a directory, register
     and accept the CA terms before installing the daily timer. CNAME records
     must point from each ACME challenge name to its record in the update zone.
-    Use ``letsencrypt-cert-info`` on the host to list its current certificates.
+    Use ``cert-info`` on the host to list its current certificates.
     Use ``Certificates`` to publish the files for services and reload them after
     changes.
 
@@ -172,7 +172,7 @@ def _schedule_issuance(
                 )
             ),
             ManagedFile(
-                "/usr/local/bin/letsencrypt-cert-info",
+                "/usr/local/bin/cert-info",
                 "letsencrypt/cert-info.py.j2",
                 {
                     "issued_dir": CERTS_DIR,
@@ -214,6 +214,13 @@ def _schedule_issuance(
     write_files(
         managed_files=managed_files,
         name=_("Install dehydrated scripts and configuration"),
+        _sudo=True,
+    )
+
+    files.file(
+        name=_("Remove the obsolete certificate inventory command"),
+        path="/usr/local/bin/letsencrypt-cert-info",
+        present=False,
         _sudo=True,
     )
 
