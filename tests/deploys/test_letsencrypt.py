@@ -18,6 +18,7 @@ from pyinfra.connectors.util import CommandOutput
 from mdinfra.deploys import letsencrypt
 
 _LIBEXEC = "/usr/local/libexec/mdinfra/letsencrypt"
+_CERT_INFO = "/usr/local/bin/letsencrypt-cert-info"
 _SYSTEMD = "/etc/systemd/system"
 _CONFIG = "/etc/mdinfra/letsencrypt"
 _ENV = f"{_CONFIG}/env"
@@ -112,7 +113,11 @@ def test_deploy_installs_and_queues_the_service(
     assert f"chown acmecert:acmecert {_LOG}" in commands
     assert f"chmod 755 {_LOG}" in commands
     assert any(
-        "apt-get" in cmd and "dehydrated" in cmd and "bind9-dnsutils" in cmd
+        "apt-get" in cmd
+        and all(
+            pkg in cmd
+            for pkg in ("dehydrated", "bind9-dnsutils", "python3-cryptography")
+        )
         for cmd in commands
     )
     for script in ("dehydrated-wrapper", "dehydrated-hook", "nsupdate-wrapper"):
@@ -122,6 +127,12 @@ def test_deploy_installs_and_queues_the_service(
         assert second == "# Managed by mdinfra"
         assert f"chmod 755 {path}" in commands
         assert f"chown root:root {path}" in commands
+    info = deployed_files[_CERT_INFO]
+    assert info.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
+    assert f'ISSUED = Path("{_HOME}/certs")' in info
+    assert 'PUBLISHED = Path("/var/lib/mdinfra/certificates")' in info
+    assert f"chmod 755 {_CERT_INFO}" in commands
+    assert f"chown root:root {_CERT_INFO}" in commands
     config = "/etc/dehydrated/conf.d/mdinfra.sh"
     assert "CONTACT_EMAIL=root@host.example.org" in deployed_files[config]
     assert f"BASEDIR={_HOME}" in deployed_files[config]

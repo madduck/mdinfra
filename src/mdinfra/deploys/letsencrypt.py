@@ -1,4 +1,4 @@
-"""Schedule Let's Encrypt certificate renewal with dehydrated."""
+"""Schedule Let's Encrypt certificate renewal and install a local inventory."""
 
 from collections.abc import Callable, Generator
 from gettext import gettext as _
@@ -13,7 +13,13 @@ from pyinfra.facts.files import Directory, File, Sha256File
 from pyinfra.operations import apt, systemd
 from pyinfra.operations import server as server_ops
 
-from ..constants import CONFIG_PATH, LIBEXEC_PATH, LOG_PATH, STATE_PATH
+from ..constants import (
+    CONFIG_PATH,
+    LIBEXEC_PATH,
+    LOG_PATH,
+    PUBLISHED_CERTIFICATES_PATH,
+    STATE_PATH,
+)
 from ..facts.server import Hostname
 from ..operations.files import (
     ensure_directory,
@@ -84,8 +90,9 @@ def ensure(
     `/var/lib/mdinfra/letsencrypt/accounts` does not exist as a directory, register
     and accept the CA terms before installing the daily timer. CNAME records
     must point from each ACME challenge name to its record in the update zone.
-    This deploy only sets up issuance. Use ``Certificates`` to publish the
-    files for services and reload them after changes.
+    Use ``letsencrypt-cert-info`` on the host to list its current certificates.
+    Use ``Certificates`` to publish the files for services and reload them after
+    changes.
 
     Args:
         server: DNS update server, optionally followed by a space and port.
@@ -137,8 +144,8 @@ def _schedule_issuance(
     ensure_directory(_HOME, user="acmecert", group="acmecert", mode="0700")
     ensure_directory(_LOG, user="acmecert", group="acmecert")
     apt.packages(
-        name=_("Install dehydrated and DNS tools"),
-        packages=["dehydrated", "bind9-dnsutils"],
+        name=_("Install dehydrated, DNS tools and the certificate parser"),
+        packages=["dehydrated", "bind9-dnsutils", "python3-cryptography"],
         _sudo=True,
     )
     ensure_directory(str(_LIBEXEC))
@@ -163,6 +170,18 @@ def _schedule_issuance(
                     "dehydrated-hook",
                     "nsupdate-wrapper",
                 )
+            ),
+            ManagedFile(
+                "/usr/local/bin/letsencrypt-cert-info",
+                "letsencrypt/cert-info.py.j2",
+                {
+                    "issued_dir": CERTS_DIR,
+                    "published_dir": str(PUBLISHED_CERTIFICATES_PATH),
+                },
+                "0755",
+                "root",
+                "root",
+                insert_after_line=1,
             ),
             ManagedFile(
                 "/etc/dehydrated/conf.d/mdinfra.sh",

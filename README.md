@@ -265,6 +265,20 @@ If you only need issuance, use `mdinfra.deploys.letsencrypt.ensure()` with the
 same DNS arguments. Pass one string or list of names per certificate in
 `domains`. This deploy does not configure any service subscriptions.
 
+To list certificates on the target host, run
+`sudo /usr/local/bin/letsencrypt-cert-info`. The command prints a JSON array. It
+lists the current files from dehydrated as `issued` and the current copies for
+services as `published`. A certificate can appear in both stores. The command
+omits old copies and certificates that do not yet have a `fullchain.pem` file.
+
+Each entry gives the directory `name`, the `store`, and the `paths` of the
+certificate, chain, full chain and private key files that exist. The command
+lists private key paths but does not read the keys. `cn` is the certificate’s
+common name. `subject_alt_names` lists the DNS names and IP addresses in its
+Subject Alternative Name extension. `not_before` and `not_after` give the start
+and end of the certificate’s validity in ISO 8601 UTC. The certificate does not
+record a separate issue timestamp.
+
 ### Postfix Submission client
 
 Call `mdinfra.deploys.postfix.client()` on Debian hosts that send mail through a

@@ -1,0 +1,96 @@
+#!/usr/bin/python3
+"""Print the current local Let's Encrypt certificates as JSON."""
+
+import json
+import sys
+from collections.abc import Iterator
+from datetime import timezone
+from gettext import gettext as _
+from pathlib import Path
+
+from cryptography import x509
+from cryptography.x509.oid import NameOID
+
+ISSUED = Path({{ issued_dir | tojson }})
+PUBLISHED = Path({{ published_dir | tojson }})
+
+
+def _certificate_info(directory: Path) -> dict[str, object] | None:
+    fullchain = directory / "fullchain.pem"
+    try:
+        pem = fullchain.read_bytes()
+    except FileNotFoundError:
+        return None
+    try:
+        # The first certificate in fullchain.pem is the one issued to the host.
+        certificate = x509.load_pem_x509_certificate(pem)
+    except ValueError as error:
+        raise ValueError(
+            _("Invalid certificate in {path}.").format(path=fullchain)
+        ) from error
+
+    names = certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    try:
+        san = certificate.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName
+        ).value
+    except x509.ExtensionNotFound:
+        san = x509.SubjectAlternativeName([])
+
+    try:
+        start = certificate.not_valid_before_utc
+        end = certificate.not_valid_after_utc
+    except AttributeError:
+        # Older Debian versions ship cryptography before the UTC accessors.
+        start = certificate.not_valid_before.replace(tzinfo=timezone.utc)
+        end = certificate.not_valid_after.replace(tzinfo=timezone.utc)
+
+    paths = {"fullchain": str(fullchain)}
+    for name in ("cert", "chain", "privkey"):
+        path = directory / f"{name}.pem"
+        if path.is_file():
+            paths[name] = str(path)
+
+    return {
+        "paths": paths,
+        "cn": names[0].value if names else None,
+        "subject_alt_names": [
+            str(name.value)
+            for name in san
+            if isinstance(name, (x509.DNSName, x509.IPAddress))
+        ],
+        "not_before": start.isoformat(),
+        "not_after": end.isoformat(),
+    }
+
+
+def _inventory(root: Path, store: str) -> Iterator[dict[str, object]]:
+    try:
+        directories = sorted(root.iterdir())
+    except FileNotFoundError:
+        return
+    for directory in directories:
+        if not directory.is_dir():
+            continue
+        info = _certificate_info(
+            directory / "current" if store == "published" else directory
+        )
+        if info is not None:
+            yield {"name": directory.name, "store": store, **info}
+
+
+def _main() -> int:
+    try:
+        certificates = [
+            *_inventory(ISSUED, "issued"),
+            *_inventory(PUBLISHED, "published"),
+        ]
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(json.dumps(certificates, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())

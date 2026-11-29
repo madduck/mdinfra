@@ -6,14 +6,13 @@ from gettext import gettext as _
 from shlex import join
 from typing import Self
 
-from ..constants import LIBEXEC_PATH, STATE_PATH
+from ..constants import LIBEXEC_PATH, PUBLISHED_CERTIFICATES_PATH
 from ..deploys import letsencrypt
 from ..operations.files import ensure_directory, write_files, write_template
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 from ._base import DeployContext
 
-_STATE = STATE_PATH / "certificates"
 _LIBEXEC = LIBEXEC_PATH / "certificates"
 _PUBLISHER = str(_LIBEXEC / "publish")
 _SYSTEMD = "/etc/systemd/system"
@@ -46,7 +45,7 @@ class Certificate:
         """
         if not _DOMAIN.fullmatch(name):
             raise ValueError(_("Invalid DNS name: {name!r}").format(name=name))
-        path = f"{_STATE}/{name}/current"
+        path = f"{PUBLISHED_CERTIFICATES_PATH}/{name}/current"
         return cls(f"{path}/fullchain.pem", f"{path}/privkey.pem")
 
 
@@ -174,7 +173,9 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                     f"letsencrypt/{template}.j2",
                     {
                         "publisher_path": _PUBLISHER,
-                        "state_directory": _STATE.relative_to("/var/lib"),
+                        "state_directory": PUBLISHED_CERTIFICATES_PATH.relative_to(
+                            "/var/lib"
+                        ),
                     },
                     "0644",
                     "root",
