@@ -607,16 +607,22 @@ rule directories load. The scaffold is not expanded again. The baseline's
 management and outgoing defaults follow the extension chains, so they do not
 bypass SSH source tracking or explicit service rules.
 
-At the end, the deploy copies the complete policy and its include directories to
-a private snapshot under `/var/lib/mdinfra/nftables`. The deploy runs
-`nft --check` on the copy before it applies the policy in one nftables
-transaction. After a successful load, it points
+After the file writes and removals, the deploy compares the complete policy,
+including both rule directories, with the last accepted snapshot. The host
+records which snapshot it loaded on this boot. If that snapshot still matches
+the files and the managed table exists, the deploy runs `nft --check` on the
+snapshot. If validation passes, Pyinfra reports “No changes” for
+`Validate, apply, and select the complete firewall` and skips the load. The
+deploy checks the systemd service separately. A dry run lists the load as a
+possible change because it does not write the files or compare the final policy.
+
+If the policy needs a load, the deploy copies it to a private snapshot under
+`/var/lib/mdinfra/nftables`. It runs `nft --check` on the copy before it applies
+the policy in one nftables transaction. After a successful load, it points
 `/var/lib/mdinfra/nftables/current` to that snapshot.
 
-The deploy skips the load if the verified files match the last applied snapshot
-and the managed table still exists. The comparison includes both rule
-directories. It does not detect changes to live rules or extra tables. To
-restore the accepted policy after a manual change, run
+The comparison does not detect edits to live rules or extra tables. To restore
+the accepted policy after a manual change, run
 `systemctl reload nftables.service`.
 
 If a service operation fails, even with `_ignore_errors`, the deploy does not

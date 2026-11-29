@@ -20,6 +20,7 @@ def fake_state(
     contents: dict[str, str] | None = None,
     *,
     installed: bool = False,
+    policy_current: bool = False,
 ) -> State:
     """Connect a fake host that reports installed packages and remote files.
 
@@ -27,6 +28,7 @@ def fake_state(
         found: The output of the ``find`` command.
         contents: Current file contents by remote path.
         installed: Whether nftables is already installed.
+        policy_current: Whether the draft matches the active, verified policy.
 
     Returns:
         A connected state with one fake host.
@@ -38,6 +40,7 @@ def fake_state(
             "Id=nftables.service\nSubState=running"
         ),
         "systemctl": "inactive",
+        "policy check-current": "policy-current" if policy_current else "",
         "find": found,
     }
     for path, content in (contents or {}).items():

@@ -96,6 +96,7 @@ if [ "$1" = --check ]; then check=yes; shift; fi
 if [ "$2" = ruleset.nft ]; then
     rule=$(cat local.d/local.nft)
     [ "$rule" != 'invalid syntax' ] || exit 61
+    [ ! -e {quote(str(tmp_path / "validation-failure"))} ] || exit 61
     [ "$check" = yes ] || [ "$rule" != 'apply failure' ] || exit 62
 fi
 if [ "$check" = no ]; then
@@ -139,6 +140,7 @@ def test_reboot_uses_last_accepted_snapshot_after_failure(
     original = host.applied()
 
     host.set_rule(bad_rule)
+    assert host.run("check-current") == ""
     host.run("publish", status=status)
     assert host.applied() == original
     assert host.current.readlink() == accepted
@@ -174,11 +176,29 @@ def test_unchanged_policy_is_verified_without_reloading(
     calls = host.root / "calls"
     calls.unlink()
 
+    assert host.run("check-current") == "policy-current"
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        "list table inet test_filter",
+        "--check -f ruleset.nft",
+    ]
     assert host.run("publish") == ""
-    assert "--check -f ruleset.nft" in calls.read_text(encoding="utf-8").splitlines()
     assert host.applied() == "runtime state\n"
     assert host.current.readlink() == accepted
     assert set(accepted.parent.glob("policy.*")) == {accepted}
+
+
+def test_matching_snapshot_must_pass_validation(policy_host: PolicyHost) -> None:
+    """Require validation even when the files and active marker match."""
+    host = policy_host
+    host.run("publish")
+    accepted = host.current.readlink()
+    original = host.applied()
+    (host.root / "validation-failure").touch()
+
+    assert host.run("check-current") == ""
+    host.run("publish", status=61)
+    assert host.applied() == original
+    assert host.current.readlink() == accepted
 
 
 @pytest.mark.parametrize("missing", ["run/active.nft", "applied"])
@@ -190,6 +210,7 @@ def test_unchanged_policy_loads_if_not_known_active(
     host.run("publish")
     original = host.applied()
     (host.root / missing).unlink()
+    assert host.run("check-current") == ""
     assert host.run("publish") == "policy-applied"
     assert host.applied() == original
 
@@ -202,6 +223,7 @@ def test_removing_an_include_triggers_a_load(policy_host: PolicyHost) -> None:
     host.run("publish")
     assert "stale rule" in host.applied()
     stale.unlink()
+    assert host.run("check-current") == ""
     assert host.run("publish") == "policy-applied"
     assert "stale rule" not in host.applied()
 
@@ -214,7 +236,8 @@ def test_publish_replaces_snapshot_only_after_successful_load(
     host.run("publish")
     first = host.current.readlink()
     host.set_rule("second rule")
-    host.run("publish")
+    assert host.run("check-current") == ""
+    assert host.run("publish") == "policy-applied"
     assert host.current.readlink() != first
     assert not first.exists()
     host.set_rule("changed after validation")

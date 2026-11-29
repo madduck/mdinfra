@@ -10,7 +10,7 @@ nft=/usr/sbin/nft
 current=$state/current
 active=$runtime/active.nft
 
-exec 9>"$state/lock"
+exec 9>>"$state/lock"
 flock -x 9
 
 replace_link() {
@@ -27,13 +27,19 @@ prune() {
         fi
     done
 }
-trap prune EXIT
+if [ "$1" != check-current ]; then
+    trap prune EXIT
+fi
+
+verify() (
+    cd "$1" && "$nft" --check -f ruleset.nft
+)
 
 stage() {
     candidate=$(mktemp -d "$state/policy.XXXXXX")
     cp -RL -- "$source/baseline.nft" "$source/ruleset.nft" \
         "$source/local.d" "$source/include.d" "$candidate/"
-    (cd "$candidate" && "$nft" --check -f ruleset.nft)
+    verify "$candidate"
 }
 
 is_active() {
@@ -52,6 +58,17 @@ load() {
 }
 
 case "$1" in
+    check-current)
+        # If this check fails, publish validates a new copy and reports any errors.
+        if is_active &&
+            cmp -s -- "$current/baseline.nft" "$source/baseline.nft" &&
+            cmp -s -- "$current/ruleset.nft" "$source/ruleset.nft" &&
+            diff -qr -- "$current/local.d/" "$source/local.d/" >/dev/null &&
+            diff -qr -- "$current/include.d/" "$source/include.d/" >/dev/null &&
+            verify "$current" >/dev/null 2>&1; then
+            printf '%s\n' policy-current
+        fi
+        ;;
     publish)
         stage
         if is_active && diff -qr -- "$current" "$candidate" >/dev/null; then

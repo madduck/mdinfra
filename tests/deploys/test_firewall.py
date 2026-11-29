@@ -164,6 +164,7 @@ def test_ignored_service_failure_leaves_firewall_alone(
         add_deploy(state, deploy)
         run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
+    assert f"{POLICY_TOOL} check-current" not in commands
     assert f"{POLICY_TOOL} publish" not in commands
     assert "systemctl start nftables.service" not in commands
     assert "systemctl restart nftables.service" not in commands

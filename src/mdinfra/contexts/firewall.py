@@ -7,8 +7,8 @@ from gettext import gettext as _
 from typing import Any, Literal
 
 from pyinfra.operations import server, systemd
-from pyinfra.operations.util import any_changed
 
+from ..facts.nftables import PolicyCurrent
 from ..nftables import (
     INCLUDE_DIR,
     POLICY_TOOL,
@@ -36,7 +36,7 @@ class Firewall(DeployContext[ManagedFile]):
     passed explicitly, not read from inventory data. The context owns every
     ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
     only with the complete policy. The live policy stays in place until the
-    complete policy applies successfully. The deploy skips the load if the
+    complete policy applies successfully. Pyinfra reports no changes if the
     verified policy matches the snapshot already active on this boot. The
     service loads the last accepted complete policy, or the baseline if none
     exists. Pyinfra logs finalisation under ``nftables``. Hosts share one
@@ -206,10 +206,15 @@ class Firewall(DeployContext[ManagedFile]):
         )
         remove_stale(set(planned))
 
+        successful = no_failed_operations(self._host)
         applied = server.shell(
             name="Validate, apply, and select the complete firewall",
             commands=f"{POLICY_TOOL} publish",
-            _if=no_failed_operations(self._host),
+            # Compare the draft after the writes and removals, not during prepare.
+            _if=[
+                successful,
+                lambda: not self._host.get_fact(PolicyCurrent, _sudo=True),
+            ],
             _sudo=True,
         )
         systemd.service(
@@ -217,12 +222,12 @@ class Firewall(DeployContext[ManagedFile]):
             service=SERVICE_NAME,
             running=True,
             enabled=config.boot_enabled,
-            _if=any_changed(applied),
+            _if=successful,
             _sudo=True,
         )
 
         def policy_loaded() -> bool:
-            # Pyinfra reports a change whenever this shell command succeeds.
+            # The helper can still skip the load if another process published first.
             return applied.did_change() and "policy-applied" in applied.stdout_lines
 
         for callback in self._after_apply.values():
