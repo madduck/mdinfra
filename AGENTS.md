@@ -36,6 +36,27 @@ function in `src/mdinfra/deploys/<module>.py`. Use `@deploy(name="<name>")` to
 name the Pyinfra deploy. For example, `sudo.ensure(name="sudo")` means
 `@deploy(name="sudo")` on `ensure` in `src/mdinfra/deploys/sudo.py`.
 
+## Paths on target hosts
+
+Put component names below `mdinfra`, not in sibling directories named
+`mdinfra-<component>`. Use these paths for files that mdinfra owns:
+
+- Configuration: `/etc/mdinfra/<component>`
+- Private executables: `/usr/local/libexec/mdinfra/<component>`
+- Persistent state: `/var/lib/mdinfra/<component>`
+- Logs: `/var/log/mdinfra/<component>`
+- Cache files: `/var/cache/mdinfra/<component>`
+- Runtime files: `/run/mdinfra/<component>`
+
+Use the component name as a directory when it has several files. Build paths
+from the shared roots in `src/mdinfra/constants.py`. Pass the paths to templates
+instead of repeating them there. Update tests and documentation when a path
+changes.
+
+If a service looks for an integration file in a fixed location, use that
+location. For example, put systemd units in `/etc/systemd/system` and libvirt
+hooks in `/etc/libvirt/hooks`.
+
 ## Setup & Build
 
 - `uv add <dependency>` to add a dependency (never `uv pip`).
