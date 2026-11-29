@@ -22,7 +22,8 @@ def test_docker_rules_only_delegate_bridge_traffic() -> None:
     assert rendered.count("table ") == 1
     assert "table inet host_filter {" in rendered
     assert "set docker-ifaces {\n    type ifname\n" in rendered
-    assert "chain incoming {\n    iifname @docker-ifaces accept" in rendered
+    assert "chain incoming {\n    iifname @docker-ifaces jump input_docker;" in rendered
+    assert 'accept comment "Delegated to Docker table"' in rendered
     assert (
         "chain forward_pre {\n"
         "    iifname @docker-ifaces accept;\n"
