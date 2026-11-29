@@ -2,9 +2,11 @@
 
 import json
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from pathlib import Path
+from runpy import run_path
 from subprocess import CompletedProcess, run  # nosec B404
 from typing import Any
 
@@ -128,6 +130,58 @@ def test_reports_issued_and_published_copies(script: Path) -> None:
             "not_before": _START.isoformat(),
             "not_after": earlier.isoformat(),
         },
+    ]
+
+
+@pytest.mark.parametrize("deny_store", [True, False], ids=["store", "certificate"])
+def test_skips_permission_denied(
+    script: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    deny_store: bool,
+) -> None:
+    """List readable published certificates without warning about restricted ones."""
+    issued = script.parent / "issued"
+    published = script.parent / "published"
+    visible = published / _WEB / "current" / "fullchain.pem"
+    restricted = (
+        issued / _WEB if deny_store else published / "a.example.org" / "current"
+    ) / "fullchain.pem"
+    for certificate in (visible, restricted):
+        certificate.parent.mkdir(parents=True)
+        certificate.write_bytes(_certificate(_WEB))
+
+    iterdir = Path.iterdir
+    read_bytes = Path.read_bytes
+
+    def list_directory(path: Path) -> Iterator[Path]:
+        if deny_store and path == issued:
+            raise PermissionError(path)
+        return iterdir(path)
+
+    def read_certificate(path: Path) -> bytes:
+        if path == restricted:
+            raise PermissionError(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "iterdir", list_directory)
+    monkeypatch.setattr(Path, "read_bytes", read_certificate)
+    with pytest.raises(SystemExit) as result:
+        run_path(str(script), run_name="__main__")
+
+    assert result.value.code == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert json.loads(output.out) == [
+        {
+            "name": _WEB,
+            "store": "published",
+            "paths": {"fullchain": str(visible)},
+            "cn": _WEB,
+            "subject_alt_names": [],
+            "not_before": _START.isoformat(),
+            "not_after": _END.isoformat(),
+        }
     ]
 
 

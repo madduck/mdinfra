@@ -268,10 +268,15 @@ same DNS arguments. Pass one string or list of names per certificate in
 subscriptions.
 
 To list certificates on the target host, run
-`sudo /usr/local/bin/letsencrypt-cert-info`. The command prints a JSON array. It
+`/usr/local/bin/letsencrypt-cert-info`. The command prints a JSON array. It
 lists the current files from dehydrated as `issued` and the current copies for
-services as `published`. A certificate can appear in both stores. The command
-omits old copies and certificates that do not yet have a `fullchain.pem` file.
+services as `published`. A certificate can appear in both stores.
+
+If your account cannot read a certificate, the command omits it and prints no
+warning. Without `sudo`, your account can list the published certificates it can
+read. To include restricted certificates, run
+`sudo /usr/local/bin/letsencrypt-cert-info`. The command omits old copies and
+certificates that do not yet have a `fullchain.pem` file.
 
 Each entry gives the directory `name`, the `store`, and the `paths` of the
 certificate, chain, full chain and private key files that exist. The command

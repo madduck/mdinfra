@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Print the current local Let's Encrypt certificates as JSON."""
+"""Print the current local Let's Encrypt certificates the caller can read."""
 
 import json
 import sys
@@ -67,14 +67,17 @@ def _certificate_info(directory: Path) -> dict[str, object] | None:
 def _inventory(root: Path, store: str) -> Iterator[dict[str, object]]:
     try:
         directories = sorted(root.iterdir())
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):
         return
     for directory in directories:
-        if not directory.is_dir():
+        try:
+            if not directory.is_dir():
+                continue
+            info = _certificate_info(
+                directory / "current" if store == "published" else directory
+            )
+        except PermissionError:
             continue
-        info = _certificate_info(
-            directory / "current" if store == "published" else directory
-        )
         if info is not None:
             yield {"name": directory.name, "store": store, **info}
 
