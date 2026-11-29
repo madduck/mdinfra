@@ -75,6 +75,7 @@ def _install_firewall_integration(firewall: Firewall) -> None:
             "0755",
             "root",
             "root",
+            insert_after_line=1,
         ),
         sudo=True,
     )

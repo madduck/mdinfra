@@ -145,7 +145,7 @@ def test_configures_nftables_backend(filename: str) -> None:
     commands = _commands()
     assert any(
         f"/etc/libvirt/{filename}" in command
-        and 'firewall_backend = "nftables"' in command
+        and 'firewall_backend = "nftables" # Managed by mdinfra' in command
         for command in commands
     )
 
@@ -178,7 +178,8 @@ def test_replaces_existing_backend(tmp_path: Path, filename: str, backend: str) 
         check=True,
     )
     assert path.read_text(encoding="utf-8") == (
-        '# Keep this comment\nfirewall_backend = "nftables"\nother_option = 1\n'
+        '# Keep this comment\nfirewall_backend = "nftables" # Managed by mdinfra\n'
+        "other_option = 1\n"
     )
 
 
@@ -197,10 +198,22 @@ def test_installs_templates(path: str, mode: str) -> None:
     assert f"chmod {mode} {path}" in _commands()
 
 
+def test_creates_dns_servers_list_only_when_missing() -> None:
+    """Create the marked runtime list before configuring dnsmasq."""
+    create = "systemd-tmpfiles --create /etc/tmpfiles.d/mdinfra-libvirt-dns.conf"
+    commands = _commands()
+    configure = next(
+        command for command in commands if "try-restart dnsmasq" in command
+    )
+    assert commands.index(create) < commands.index(configure)
+    assert create not in _commands({"/run/mdinfra/libvirt/servers": "# Live rules\n"})
+
+
 def test_restarts_dnsmasq_only_when_installing_the_servers_file_setting() -> None:
     """Check the host configuration before restarting a running DNS service."""
     path = "/etc/dnsmasq.d/mdinfra-libvirt.conf"
     contents = (
+        "# Managed by mdinfra\n"
         "# Libvirt zone rules. dnsmasq reads this list again on SIGHUP.\n"
         "servers-file=/run/mdinfra/libvirt/servers\n"
     )
@@ -297,6 +310,7 @@ def test_sources_guest_defaults_at_top(tmp_path: Path, original: str) -> None:
     updated = path.read_text(encoding="utf-8")
     assert updated == (
         "# BEGIN PYINFRA BLOCK\n"
+        "# Managed by mdinfra\n"
         ". /etc/mdinfra/libvirt/libvirt-guests.local\n"
         "# END PYINFRA BLOCK\n"
         f"{original}"

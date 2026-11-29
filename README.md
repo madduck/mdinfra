@@ -117,9 +117,8 @@ directory with sudo. It sets the owner and group to `root` and the mode to
 `0755` by default. Pass `user`, `group`, or `mode` to set different values.
 
 Use `mdinfra.operations.files.write_executable` to install trusted text as a
-root-owned executable with mode `0755`. Include the interpreter line if the file
-is a script. The parent directory must exist unless you pass
-`create_remote_dir=True`.
+root-owned script with mode `0755`. Start the script with its interpreter line.
+The parent directory must exist unless you pass `create_remote_dir=True`.
 
 Use `mdinfra.operations.files.write_template` to write one file from a Jinja
 template. Use `write_files` to write several files in one Pyinfra operation.
@@ -127,6 +126,17 @@ Both use `ManagedFile` from `mdinfra.util` to describe each file. Local
 templates in `./templates` take precedence over package templates. Pyinfra
 compares each remote file before writing it. If a write fails, the batch stops
 and keeps the files it already wrote.
+
+mdinfra adds `# Managed by mdinfra` to the text files and fragments it
+generates. For a script template, set `insert_after_line=1` on `ManagedFile` to
+keep the interpreter line first. The default, `0`, puts the comment at the top.
+Set `comment` to a format such as `"<!-- {} -->"` for a different comment
+syntax. Set `comment=None` for text that must stay unchanged, such as the login
+message. When mdinfra edits part of a shared file, it marks only that part. It
+leaves copied files and service-generated databases unchanged.
+
+Call `mdinfra.operations.files.with_managed_header` to mark text you generate
+without a template. Pass `message` to use a different ownership message.
 
 Pass `write_files` a tuple of files or a named function that returns the tuple.
 If the file list varies by host, use a function with the same name on each host.

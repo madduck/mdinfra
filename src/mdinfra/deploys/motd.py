@@ -32,6 +32,14 @@ def ensure() -> None:
     )
 
     write_template(
-        ManagedFile(str(_MOTD_FILE), "motd.j2", {}, mode="0644", user=None, group=None),
+        ManagedFile(
+            str(_MOTD_FILE),
+            "motd.j2",
+            {},
+            mode="0644",
+            user=None,
+            group=None,
+            comment=None,
+        ),
         sudo=False,
     )

@@ -139,7 +139,11 @@ def test_defaults_and_purge(state: State, host: Host, etc: Path) -> None:
         "README",
         "nested",
     }
+    for path in managed.iterdir():
+        if path.is_file():
+            assert path.read_text().startswith("# Managed by mdinfra\n")
     assert (managed / "00-defaults").read_text() == (
+        "# Managed by mdinfra\n"
         'Host_Alias LOCALHOST = "localhost", "target.example.org", "target"\n\n'
         "Defaults env_reset\n"
         "Defaults !mail_badpass\n"
@@ -156,11 +160,14 @@ def test_defaults_and_purge(state: State, host: Host, etc: Path) -> None:
         "Defaults use_pty\n"
     )
     main = etc / "sudoers"
-    assert main.read_text() == f"@includedir {managed}\n@includedir {local}\n"
+    assert main.read_text() == (
+        f"# Managed by mdinfra\n@includedir {managed}\n@includedir {local}\n"
+    )
     assert main.stat().st_mode & 0o777 == 0o660
     assert (managed / "01-mdinfra").stat().st_mode & 0o777 == 0o440
     assert not (managed / "01-mdinfra").is_symlink()
     assert (managed / "01-mdinfra").read_text() == (
+        "# Managed by mdinfra\n"
         "Defaults:mdinfra !requiretty\nmdinfra LOCALHOST = (ALL:ALL) NOPASSWD: ALL\n"
     )
     assert local_rule.read_text() == "# local rules\n"
@@ -230,17 +237,18 @@ def test_group_configuration_and_extension(
         'Defaults listpw="all"',
     ):
         assert line in defaults.splitlines()
-    assert (managed / "00-sudogroup").read_text().splitlines()[1::3] == [
+    assert (managed / "00-sudogroup").read_text().splitlines()[2::3] == [
         "%sudo LOCALHOST = (ALL:ALL) PASSWD: ALL",
         "%operators LOCALHOST = (ALL:ALL) NOPASSWD: ALL",
     ]
     assert (managed / "01-mdinfra").read_text() == (
+        "# Managed by mdinfra\n"
         "Defaults:automation !requiretty\n"
         "automation LOCALHOST = (ALL:ALL) NOPASSWD: ALL\n"
     )
     assert (
         managed / "10-backup"
-    ).read_text() == "backup LOCALHOST = (root) /usr/bin/true\n"
+    ).read_text() == "# Managed by mdinfra\nbackup LOCALHOST = (root) /usr/bin/true\n"
     assert (etc / "sudoers.local.d").is_dir()
 
 

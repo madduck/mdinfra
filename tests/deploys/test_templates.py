@@ -55,8 +55,9 @@ def test_local_templates_use_pyinfra_context_and_loader(
         "{% include 'fragment.j2' %}{% include 'empty.j2' %}{% endblock %}",
         encoding="utf-8",
     )
+    interpreter = "#!/bin/bash\n" if deployment is libvirt.ensure_daemon else ""
     (templates / "base.j2").write_text(
-        "BEGIN\n{% block body %}{% endblock %}END\n", encoding="utf-8"
+        interpreter + "BEGIN\n{% block body %}{% endblock %}END\n", encoding="utf-8"
     )
     (templates / "fragment.j2").write_text(
         "{{ host.name }}|{{ inventory.get_host(host.name).name }}|"
@@ -96,4 +97,7 @@ def test_local_templates_use_pyinfra_context_and_loader(
     run_ops(state)
 
     assert state.results[host].error_ops == 0
-    assert rendered == [f"BEGIN\n{host.name}|{host.name}|True|<raw>&\nEND\n"]
+    header = "" if deployment is motd.ensure else "# Managed by mdinfra\n"
+    assert rendered == [
+        f"{interpreter}{header}BEGIN\n{host.name}|{host.name}|True|<raw>&\nEND\n"
+    ]

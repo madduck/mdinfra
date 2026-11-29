@@ -10,7 +10,11 @@ from jinja2.loaders import split_template_path
 
 @dataclass(frozen=True)
 class ManagedFile:
-    """Describe a remote file rendered from a named Jinja template."""
+    """Describe a template, remote file metadata and ownership comment.
+
+    Set ``comment`` to None to write the rendered text without a comment.
+    ``insert_after_line`` counts the lines to retain above the comment.
+    """
 
     path: str
     template: str
@@ -18,6 +22,8 @@ class ManagedFile:
     mode: str
     user: str | None
     group: str | None
+    comment: str | None = "# {}"
+    insert_after_line: int = 0
 
 
 def get_template_loader() -> jinja2.FileSystemLoader:

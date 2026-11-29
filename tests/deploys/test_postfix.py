@@ -215,7 +215,7 @@ def test_server_collects_only_the_clients_for_its_endpoint(
     if existing == "empty":
         del clients[_CLIENTS[0]]
         del clients[_CLIENTS[1]]
-    entries = "".join(
+    entries = "# Managed by mdinfra\n" + "".join(
         f"{pins[name]} {name}\n" for name in sorted(clients.keys() & set(_CLIENTS[:2]))
     )
     connector = _connector(state)
@@ -392,7 +392,7 @@ def test_aliases_compile_only_when_needed(
     connector = cast(FakeConnector, host.connector)
     responses = connector.data["fake_responses"]
     path = "/etc/aliases"
-    entries = "postmaster: root\nroot: support@example.org\n"
+    entries = "# Managed by mdinfra\npostmaster: root\nroot: support@example.org\n"
     for file, present in [(path, same_text), (path + ".db", indexed)]:
         if present:
             monkeypatch.setitem(
@@ -470,6 +470,6 @@ def test_client_can_rewrite_root_mail(
             )
             assert "canonical_maps" not in uploaded[_MAIN]
         else:
-            assert uploaded[_ROOT_MAP] == f"root {recipient}\n"
+            assert uploaded[_ROOT_MAP] == f"# Managed by mdinfra\nroot {recipient}\n"
             assert f"canonical_maps = texthash:{_ROOT_MAP}\n" in uploaded[_MAIN]
             assert list(uploaded).index(_ROOT_MAP) < list(uploaded).index(_MAIN)

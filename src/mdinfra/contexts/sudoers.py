@@ -12,6 +12,7 @@ from pyinfra.facts.server import Command, Hostname
 from pyinfra.operations import apt, server
 
 from ..constants import PROJECT_NAME
+from ..operations.files import with_managed_header
 from ..sudoers import (
     Fragment,
     SudoConfig,
@@ -95,11 +96,13 @@ class Sudoers(DeployContext[Fragment]):
         )
         environment.filters.update(shquote=quote, sudoers_quote=quote_value)
         fragments = {
-            name: environment.get_template(template).render(context)
+            name: with_managed_header(
+                environment.get_template(template).render(context)
+            )
             for name, (template, context) in sorted(self._fragments.items())
         }
         script = environment.get_template("sudo/apply.sh.j2").render(
-            fragments=fragments
+            fragments=fragments, managed_header=with_managed_header("")
         )
         # A direct root connection can install sudo on a bare host.
         use_sudo = self._host.get_fact(Command, command="id -u", _sudo=False) != "0"

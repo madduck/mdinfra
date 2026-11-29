@@ -12,13 +12,13 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
-from mdinfra.operations.files import write_files
+from mdinfra.operations.files import with_managed_header, write_files
 from mdinfra.util import ManagedFile
 
 UNCHANGED = "/opt/example/unchanged"
 FIRST = "/opt/example/first"
 SECOND = "/opt/example/second"
-_EXISTING = b"existing content\n"
+_EXISTING = b"# Managed by mdinfra\nexisting content\n"
 _CHECKSUM = sha1(_EXISTING, usedforsecurity=False).hexdigest()
 RESPONSES = {
     "fake_responses": {
@@ -32,6 +32,31 @@ RESPONSES = {
 }
 
 
+@pytest.mark.parametrize(
+    ("text", "options", "expected"),
+    [
+        ("body\n", {}, "# Managed by mdinfra\nbody\n"),
+        (
+            "one\ntwo\nbody",
+            {"insert_after_line": 2},
+            "one\ntwo\n# Managed by mdinfra\nbody",
+        ),
+        ("first", {"insert_after_line": 1}, "first\n# Managed by mdinfra\n"),
+        ("", {}, "# Managed by mdinfra\n"),
+        ("# Managed by mdinfra\nbody", {}, "# Managed by mdinfra\nbody"),
+        ("body", {"comment": None}, "body"),
+        (
+            "body",
+            {"message": "Owned here", "comment": "<!-- {} -->"},
+            "<!-- Owned here -->\nbody",
+        ),
+    ],
+)
+def test_managed_header(text: str, options: dict[str, Any], expected: str) -> None:
+    """Use the requested message, comment syntax and position."""
+    assert with_managed_header(text, **options) == expected
+
+
 @pytest.mark.parametrize("first_succeeds", [True, False])
 def test_write_files_compares_each_file_and_stops_after_failure(
     state: State,
@@ -43,7 +68,7 @@ def test_write_files_compares_each_file_and_stops_after_failure(
     """Leave matching files alone and never upload files after a failed write."""
     templates = tmp_path / "templates"
     templates.mkdir()
-    (templates / "existing.j2").write_bytes(_EXISTING)
+    (templates / "existing.j2").write_text("existing content\n", encoding="utf-8")
     (templates / "new.j2").write_text(
         "{% if text %}\n  {% include 'part.j2' %}\n{% endif %}\n",
         encoding="utf-8",
@@ -72,9 +97,9 @@ def test_write_files_compares_each_file_and_stops_after_failure(
     add_deploy(state, write_files, managed, trim=True, _sudo=True, _ignore_errors=True)
     run_ops(state)
 
-    expected = [(FIRST, f"{host.name}: <one>&\n", True)]
+    expected = [(FIRST, f"# Managed by mdinfra\n{host.name}: <one>&\n", True)]
     if first_succeeds:
-        expected.append((SECOND, f"{host.name}: two\n", True))
+        expected.append((SECOND, f"# Managed by mdinfra\n{host.name}: two\n", True))
     assert uploads == expected
     assert state.results[host].ignored_error_ops == (0 if first_succeeds else 1)
     commands = cast(FakeConnector, host.connector).executed_commands

@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING, Any
 
 from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import OperationMeta
+from pyinfra.context import host
+from pyinfra.facts.files import File
 from pyinfra.operations import apt, files, server, systemd
 
 from ..constants import CONFIG_PATH, LIBEXEC_PATH, RUNTIME_PATH
-from ..operations.files import ensure_directory, write_template
+from ..operations.files import ensure_directory, with_managed_header, write_template
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
@@ -27,6 +29,7 @@ _LIBEXEC = LIBEXEC_PATH / "libvirt"
 _RESTORE_TOOL = _LIBEXEC / "restore-nftables"
 _DNSMASQ_RUNTIME = RUNTIME_PATH / "libvirt"
 _DNSMASQ_SERVERS = str(_DNSMASQ_RUNTIME / "servers")
+_TMPFILES = "/etc/tmpfiles.d/mdinfra-libvirt-dns.conf"
 
 
 @deploy("libvirt-daemon")
@@ -81,12 +84,13 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         ],
         _sudo=True,
     )
+    managed_header = with_managed_header("")
     for path in ("/etc/libvirt/network.conf", "/etc/libvirt/nwfilter.conf"):
         files.line(
             name=f"Configure the nftables backend in {path}",
             path=path,
             line=r"^[[:blank:]]*#?[[:blank:]]*firewall_backend[[:blank:]]*=.*$",
-            replace='firewall_backend = "nftables"',
+            replace=f'firewall_backend = "nftables" {managed_header.rstrip()}',
             extended_regex=True,
             ensure_newline=True,
             _sudo=True,
@@ -102,32 +106,40 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         str(_DNSMASQ_RUNTIME),
     ):
         ensure_directory(path)
-    files.file(
-        path=_DNSMASQ_SERVERS, user="root", group="root", mode="0644", _sudo=True
-    )
     context = {
         "dnsmasq_dir": str(_DNSMASQ_RUNTIME),
         "dnsmasq_servers": _DNSMASQ_SERVERS,
+        "managed_header": managed_header,
         "hook_dir": quote(_HOOK_DIR),
         "libvirt_guests_defaults": libvirt.get("libvirt-guests", {}).get(
             "defaults", {}
         ),
         "shell_quote": quote,
     }
-    for template, path, mode in (
-        ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "0755"),
+    for template, path, mode, insert_after_line in (
+        ("libvirt-hook.sh.j2", f"{_HOOK_DIR}/libvirt-hook.sh", "0755", 1),
         # The extension lets libvirt run this hook without run-parts repeating it.
-        ("forward-dns.py.j2", f"{_HOOK_DIR}/network.d/forward-dns.py", "0755"),
-        (
-            "dnsmasq-runtime.conf.j2",
-            "/etc/tmpfiles.d/mdinfra-libvirt-dns.conf",
-            "0644",
-        ),
-        ("libvirt-guests.local.j2", _GUEST_DEFAULTS, "0644"),
+        ("forward-dns.py.j2", f"{_HOOK_DIR}/network.d/forward-dns.py", "0755", 1),
+        ("dnsmasq-runtime.conf.j2", _TMPFILES, "0644", 0),
+        ("libvirt-guests.local.j2", _GUEST_DEFAULTS, "0644", 0),
     ):
         write_template(
-            ManagedFile(path, f"libvirt/{template}", context, mode, "root", "root"),
+            ManagedFile(
+                path,
+                f"libvirt/{template}",
+                context,
+                mode,
+                "root",
+                "root",
+                insert_after_line=insert_after_line,
+            ),
             sudo=True,
+        )
+    if host.get_fact(File, path=_DNSMASQ_SERVERS, _sudo=True) is None:
+        server.shell(
+            name="Create the libvirt DNS forwarding list",
+            commands=f"systemd-tmpfiles --create {_TMPFILES}",
+            _sudo=True,
         )
     dnsmasq_config = write_template(
         ManagedFile(
@@ -159,7 +171,7 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
     files.block(
         name="Source local libvirt guest defaults before the main configuration",
         path="/etc/default/libvirt-guests",
-        content=f". {_GUEST_DEFAULTS}",
+        content=with_managed_header(f". {_GUEST_DEFAULTS}"),
         before=True,
         after=True,
         _sudo=True,
@@ -179,26 +191,37 @@ def _install_firewall_integration(firewall: Firewall) -> None:
         "restore_tool": _RESTORE_TOOL,
     }
     units: list[OperationMeta] = []
-    for template, path, mode in (
+    for template, path, mode, insert_after_line in (
         (
             "integration-with-nft.sh.j2",
             f"{_HOOK_DIR}/network.d/integration-with-nft",
             "0755",
+            1,
         ),
-        ("restore-nftables.sh.j2", str(_RESTORE_TOOL), "0755"),
+        ("restore-nftables.sh.j2", str(_RESTORE_TOOL), "0755", 1),
         (
             "libvirt-nftables-restore.service.j2",
             "/etc/systemd/system/libvirt-nftables-restore.service",
             "0644",
+            0,
         ),
         (
             "run-before-libvirtd.conf.j2",
             "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
             "0644",
+            0,
         ),
     ):
         result = write_template(
-            ManagedFile(path, f"libvirt/{template}", context, mode, "root", "root"),
+            ManagedFile(
+                path,
+                f"libvirt/{template}",
+                context,
+                mode,
+                "root",
+                "root",
+                insert_after_line=insert_after_line,
+            ),
             sudo=True,
             trim=True,
         )

@@ -21,6 +21,7 @@ ADDRESS = '<ip address="192.0.2.1"/>'
 DHCP_DNS = "192.0.2.53"
 RULE_PREFIX = "network-"
 SERVERS_FILE = "servers"
+_HEADER = "# Managed by mdinfra\n"
 
 
 @pytest.fixture
@@ -28,12 +29,13 @@ def run_hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., N
     """Run the installed hook with stub DHCP and systemd commands."""
     config_dir = tmp_path / "dnsmasq.d"
     config_dir.mkdir()
-    (config_dir / SERVERS_FILE).touch()
+    (config_dir / SERVERS_FILE).write_text(_HEADER, encoding="utf-8")
     hook = tmp_path / "forward-dns.py"
     hook.write_text(
         template_env.get_template("libvirt/forward-dns.py.j2").render(
             dnsmasq_dir=str(config_dir),
             dnsmasq_servers=str(config_dir / SERVERS_FILE),
+            managed_header=_HEADER,
         ),
         encoding="utf-8",
     )
@@ -85,12 +87,12 @@ def test_managed_network_lifecycle(
     unrelated.write_text("# Keep this file\n", encoding="utf-8")
     servers = rule.with_name(SERVERS_FILE)
     run_hook("started", xml)
-    assert rule.read_text(encoding="utf-8") == f"server=/{NETWORK}/192.0.2.1\n"
+    assert rule.read_text(encoding="utf-8") == f"{_HEADER}server=/{NETWORK}/192.0.2.1\n"
     assert servers.read_text(encoding="utf-8") == rule.read_text(encoding="utf-8")
     run_hook("started", xml)
     run_hook("stopped")
     assert not rule.exists()
-    assert servers.read_text(encoding="utf-8") == ""
+    assert servers.read_text(encoding="utf-8") == _HEADER
     run_hook("stopped")
     assert unrelated.read_text(encoding="utf-8") == "# Keep this file\n"
     assert not (tmp_path / "nmap.log").exists()
@@ -110,11 +112,14 @@ def test_keeps_other_rules_and_leaves_inactive_dnsmasq_stopped(
         run_hook("started", xml, name=name, dnsmasq_status=3)
     servers = rule.with_name(SERVERS_FILE)
     assert servers.read_text(encoding="utf-8").splitlines() == [
+        _HEADER.rstrip(),
         f"server=/{NETWORK}/192.0.2.1",
         f"server=/{second}/192.0.2.1",
     ]
     run_hook("stopped", dnsmasq_status=3)
-    assert servers.read_text(encoding="utf-8") == f"server=/{second}/192.0.2.1\n"
+    assert (
+        servers.read_text(encoding="utf-8") == f"{_HEADER}server=/{second}/192.0.2.1\n"
+    )
     assert (tmp_path / "systemctl.log").read_text(encoding="utf-8").splitlines() == [
         "is-active --quiet dnsmasq.service",
     ] * 3
@@ -126,7 +131,9 @@ def test_managed_ipv6_network(run_hook: Callable[..., None], rule: Path) -> None
         "started",
         f'<network>{BRIDGE}<ip family="ipv6" address="2001:db8::1"/></network>',
     )
-    assert rule.read_text(encoding="utf-8") == f"server=/{NETWORK}/2001:db8::1\n"
+    assert (
+        rule.read_text(encoding="utf-8") == f"{_HEADER}server=/{NETWORK}/2001:db8::1\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -162,7 +169,9 @@ def test_uses_dhcp_on_network_bridge(
             "</table></script></prescript></nmaprun>"
         ),
     )
-    assert rule.read_text(encoding="utf-8") == f"server=/{NETWORK}/{DHCP_DNS}\n"
+    assert (
+        rule.read_text(encoding="utf-8") == f"{_HEADER}server=/{NETWORK}/{DHCP_DNS}\n"
+    )
     assert (tmp_path / "nmap.log").read_text(encoding="utf-8").splitlines() == [
         "-n -e virbr0 --script broadcast-dhcp-discover "
         "--script-args broadcast-dhcp-discover.timeout=2s -oX -"
@@ -178,7 +187,7 @@ def test_no_dhcp_answer_clears_an_old_rule(
         path.write_text(f"server=/{NETWORK}/{DHCP_DNS}\n", encoding="utf-8")
     run_hook("started", f"<network>{BRIDGE}</network>")
     assert not rule.exists()
-    assert servers.read_text(encoding="utf-8") == ""
+    assert servers.read_text(encoding="utf-8") == _HEADER
 
 
 @pytest.mark.parametrize(
@@ -201,7 +210,7 @@ def test_ignores_unsupported_events(
     run_hook(operation, xml, name=name)
     config_dir = tmp_path / "dnsmasq.d"
     assert list(config_dir.glob(f"{RULE_PREFIX}*.conf")) == []
-    assert (config_dir / SERVERS_FILE).read_text(encoding="utf-8") == ""
+    assert (config_dir / SERVERS_FILE).read_text(encoding="utf-8") == _HEADER
     assert not (tmp_path / "nmap.log").exists()
     assert not (tmp_path / "systemctl.log").exists()
 
@@ -210,7 +219,7 @@ def test_ignores_unsupported_events(
 def test_dns_runtime_setup_creates_the_list_without_truncating_it(
     tmp_path: Path, live: bool
 ) -> None:
-    """Create an empty list on a fresh boot, but preserve any live rules."""
+    """Create a marked list on a fresh boot, but preserve any live rules."""
     runtime = "/run/mdinfra/libvirt"
     servers = tmp_path / runtime.lstrip("/") / SERVERS_FILE
     if live:
@@ -219,6 +228,7 @@ def test_dns_runtime_setup_creates_the_list_without_truncating_it(
     config = template_env.get_template("libvirt/dnsmasq-runtime.conf.j2").render(
         dnsmasq_dir=runtime,
         dnsmasq_servers=f"{runtime}/{SERVERS_FILE}",
+        managed_header=_HEADER,
     )
     # Use systemd's alternate root so setup cannot operate on host files.
     subprocess.run(  # nosec B603, B607
@@ -227,4 +237,4 @@ def test_dns_runtime_setup_creates_the_list_without_truncating_it(
         text=True,
         check=True,
     )
-    assert servers.read_text(encoding="utf-8") == ("rule\n" if live else "")
+    assert servers.read_text(encoding="utf-8") == ("rule\n" if live else _HEADER)

@@ -86,6 +86,7 @@ def test_context_installs_publication_before_queuing_renewal(
 ) -> None:
     """Install an ordered publisher and let dehydrated run without root."""
     assert installed["/etc/mdinfra/letsencrypt/domains.txt"].splitlines() == [
+        "# Managed by mdinfra",
         f"{_WEB} www.example.org *.example.org",
         _MAIL,
         _UNUSED,
@@ -98,6 +99,7 @@ def test_context_installs_publication_before_queuing_renewal(
     unit = installed[f"{_SYSTEMD}/{_PUBLISH}"]
     assert f"After={_ACCOUNT}" in unit
     assert f"ExecStart={_SCRIPT}" in unit
+    assert installed[_SCRIPT].startswith("#!/bin/sh\n# Managed by mdinfra\n")
     assert "StateDirectory=mdinfra/certificates" in unit
     commands = cast(FakeConnector, host.connector).executed_commands
     queue = commands.index(f"systemctl start --no-block {_ACCOUNT}")

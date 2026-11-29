@@ -66,5 +66,6 @@ for path in "$managed"/* "$managed"/.[!.]* "$managed"/..?*; do
   esac
 done
 
-printf '@includedir %s\n@includedir %s\n' "$managed" "$local_dir" > "$stage/sudoers"
+printf '%s@includedir %s\n@includedir %s\n' \
+  {{ managed_header | shquote }} "$managed" "$local_dir" > "$stage/sudoers"
 publish "$stage/sudoers" "$etc/sudoers" 660

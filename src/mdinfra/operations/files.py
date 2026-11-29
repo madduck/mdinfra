@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
+from functools import partial
 from gettext import gettext as _
 from io import StringIO
 from typing import Any
@@ -12,7 +13,45 @@ from pyinfra.api.command import PyinfraCommand
 from pyinfra.api.operation import OperationMeta, operation
 from pyinfra.operations import files
 
-from ..util import ManagedFile, get_template_loader, get_template_path
+from ..util import ManagedFile, get_template_loader
+
+# Capture the complete render, including local overrides, before Pyinfra
+# compares or uploads it. Included templates do not get their own headers.
+_MANAGED_TEMPLATE = (
+    "{% set _mdinfra_text %}{% include _mdinfra_template %}{% endset %}"
+    "{{ _mdinfra_header(_mdinfra_text) }}"
+)
+
+
+def with_managed_header(
+    text: str,
+    *,
+    message: str = "Managed by mdinfra",
+    comment: str | None = "# {}",
+    insert_after_line: int = 0,
+) -> str:
+    """Add one ownership comment at the requested position.
+
+    Args:
+        text: Complete file contents.
+        message: Text of the ownership comment.
+        comment: Comment format with a placeholder for the message, or None.
+        insert_after_line: Number of lines to keep above the comment. Use zero
+            for the top of the file or one to keep an interpreter line first.
+
+    Returns:
+        The file contents including the comment, if enabled.
+    """
+    if comment is None:
+        return text
+
+    header = comment.format(message) + "\n"
+    lines = text.splitlines(keepends=True)
+    prefix = "".join(lines[:insert_after_line])
+    body = "".join(lines[insert_after_line:])
+    if prefix and not prefix.endswith("\n"):
+        prefix += "\n"
+    return prefix + (body if body.startswith(header) else header + body)
 
 
 def ensure_directory(
@@ -48,11 +87,11 @@ def ensure_directory(
 def write_executable(
     path: str, content: str, *, name: str | None = None, create_remote_dir: bool = False
 ) -> OperationMeta:
-    """Install trusted text as a root-owned executable with mode 0755.
+    """Install a root-owned script with an interpreter line and mode 0755.
 
     Args:
         path: Remote file path.
-        content: Complete executable text, including any interpreter line.
+        content: Complete script, starting with its interpreter line.
         name: Operation label.
         create_remote_dir: Let Pyinfra create the parent directory if needed.
 
@@ -61,7 +100,7 @@ def write_executable(
     """
     return files.put(
         name=name or _(f"Install {path}"),
-        src=StringIO(content),
+        src=StringIO(with_managed_header(content, insert_after_line=1)),
         dest=path,
         user="root",
         group="root",
@@ -74,9 +113,14 @@ def write_executable(
 def _template_arguments(
     managed: ManagedFile, loader: FileSystemLoader, trim: bool
 ) -> dict[str, Any]:
-    # Pyinfra opens src without consulting the Jinja loader.
     return {
-        "src": get_template_path(managed.template, loader=loader),
+        "src": StringIO(_MANAGED_TEMPLATE),
+        "_mdinfra_template": managed.template,
+        "_mdinfra_header": partial(
+            with_managed_header,
+            comment=managed.comment,
+            insert_after_line=managed.insert_after_line,
+        ),
         "dest": managed.path,
         "user": managed.user,
         "group": managed.group,

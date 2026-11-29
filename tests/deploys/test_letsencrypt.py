@@ -30,6 +30,7 @@ _QUEUE_RENEWAL = "systemctl start --no-block acmecert.service"
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
 _QUOTED_TSIG = "TSIG_KEY='$(printf '\"'\"'literal secret'\"'\"')'"
 _ENV_CONTENT = (
+    "# Managed by mdinfra\n"
     "SERVER='102.0.2.53 53'\n"
     "ZONE=validation.example.org.\n"
     f"{_QUOTED_TSIG}\n"
@@ -116,7 +117,9 @@ def test_deploy_installs_and_queues_the_service(
     )
     for script in ("dehydrated-wrapper", "dehydrated-hook", "nsupdate-wrapper"):
         path = f"{_LIBEXEC}/{script}"
-        assert deployed_files[path].startswith("#!")
+        first, second, *_ = deployed_files[path].splitlines()
+        assert first.startswith("#!")
+        assert second == "# Managed by mdinfra"
         assert f"chmod 755 {path}" in commands
         assert f"chown root:root {path}" in commands
     config = "/etc/dehydrated/conf.d/mdinfra.sh"
@@ -132,6 +135,7 @@ def test_deploy_installs_and_queues_the_service(
     assert f"DOMAINS_TXT={_DOMAINS_PATH}" in deployed_files[config]
     assert f"chmod 644 {config}" in commands
     assert deployed_files[_DOMAINS_PATH] == (
+        "# Managed by mdinfra\n"
         "mail.example.org\nexample.org www.example.org\ngit.example.org"
     )
     assert commands.index(f"mkdir -p {_CONFIG}") < commands.index(

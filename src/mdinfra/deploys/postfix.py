@@ -26,7 +26,7 @@ from pyinfra_collector.store import FactStore
 from ..contexts.certificates import Certificate
 from ..facts.server import Hostname
 from ..facts.sslcert import SHA1PublicKeyFingerprint
-from ..operations.files import write_files
+from ..operations.files import with_managed_header, write_files
 from ..util import ManagedFile
 
 if TYPE_CHECKING:
@@ -225,8 +225,9 @@ def _collect_pins(relay: Relay, clients: Mapping[str, SubmissionClient]) -> str:
 def _write_relay_map(table: str) -> Generator[StringCommand]:
     """Compile the allowlist before replacing the live map and its source."""
     database = f"{_RELAY_MAP}.db"
+    contents = with_managed_header(table)
     if host.get_fact(Sha256File, path=_RELAY_MAP) == sha256(
-        table.encode()
+        contents.encode()
     ).hexdigest() and host.get_fact(File, path=database):
         return
     yield StringCommand(
@@ -239,7 +240,7 @@ postmap "hash:$source"
 chmod 0644 -- "$source" "$source.db"
 mv -fT -- "$source" {_RELAY_MAP}
 mv -fT -- "$source.db" {database}""",
-        _stdin=table,
+        _stdin=contents,
     )
 
 
@@ -303,7 +304,11 @@ def aliases(*, entries: Mapping[str, str]) -> None:
     written = files.put(
         name=_("Write local mail aliases"),
         src=StringIO(
-            "".join(f"{name}: {target}\n" for name, target in sorted(entries.items()))
+            with_managed_header(
+                "".join(
+                    f"{name}: {target}\n" for name, target in sorted(entries.items())
+                )
+            )
         ),
         dest=path,
         user="root",

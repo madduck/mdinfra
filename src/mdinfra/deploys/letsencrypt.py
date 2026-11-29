@@ -15,7 +15,12 @@ from pyinfra.operations import server as server_ops
 
 from ..constants import CONFIG_PATH, LIBEXEC_PATH, LOG_PATH, STATE_PATH
 from ..facts.server import Hostname
-from ..operations.files import ensure_directory, write_files, write_template
+from ..operations.files import (
+    ensure_directory,
+    with_managed_header,
+    write_files,
+    write_template,
+)
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
@@ -30,7 +35,7 @@ CERTS_DIR = f"{_HOME}/certs"
 @operation()
 def _write_credentials(render: Callable[[], str]) -> Generator[StringCommand]:
     """Compare credentials by checksum and install them without a text diff."""
-    contents = render()
+    contents = with_managed_header(render())
     current = host.get_fact(File, path=str(_ENV))
     if (
         current
@@ -130,6 +135,7 @@ def ensure(
                     "0755",
                     "root",
                     "root",
+                    insert_after_line=1,
                 )
                 for script in (
                     "dehydrated-wrapper",

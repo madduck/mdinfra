@@ -348,6 +348,7 @@ def bootstrap_files(
             "0755",
             "root",
             "root",
+            insert_after_line=1,
         ),
         ManagedFile(
             SERVICE_FILE,

@@ -96,7 +96,9 @@ def test_installs_executable_aliases(
     assert put.call_count == len(aliases)
     for call, (key, value) in zip(put.call_args_list, aliases.items(), strict=True):
         assert call.kwargs["dest"] == f"/usr/local/sbin/{key}"
-        assert call.kwargs["src"].getvalue() == f'#!/bin/sh\nexec {value} "$@"\n'
+        assert call.kwargs["src"].getvalue() == (
+            f'#!/bin/sh\n# Managed by mdinfra\nexec {value} "$@"\n'
+        )
         assert call.kwargs["mode"] == "0755"
         assert call.kwargs["user"] == "root"
         assert call.kwargs["group"] == "root"

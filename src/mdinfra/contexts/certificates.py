@@ -152,6 +152,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                     "0755",
                     "root",
                     "root",
+                    insert_after_line=1,
                 ),
             )
 

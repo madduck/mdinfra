@@ -62,7 +62,7 @@ def test_write_executable(
     )
     run_ops(state)
 
-    assert uploads == [(path, content, True)]
+    assert uploads == [(path, "#!/bin/sh\n# Managed by mdinfra\necho example\n", True)]
     commands = cast(FakeConnector, host.connector).executed_commands
     assert ("mkdir -p /opt/example" in commands) is create_remote_dir
     assert f"chown root:root {path}" in commands
