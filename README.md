@@ -572,11 +572,11 @@ def restore(policy_loaded: Callable[[], bool]) -> None:
 Repeating the same name and callback has no effect. A different callback under
 the same name fails.
 
-The context owns every `*.nft` file in `/etc/nftables/mdinfra/include.d`. It
-uses `sudo` to list the directory and remove files that the complete plan does
-not use. Put manually maintained rules in `/etc/nftables/mdinfra/local.d`. Both
-directories load only in the complete policy. Declare every service requirement
-on each run. Omitting a requirement removes it.
+The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
+to list the directory and remove files that the complete plan does not use. Put
+manually maintained rules in `/etc/nftables/local.d`. Both directories load only
+in the complete policy. Declare every service requirement on each run. Omitting
+a requirement removes it.
 
 Finalisation writes the complete-policy files in one Pyinfra operation named
 `nftables | Write the complete firewall configuration`. Hosts share this
@@ -587,9 +587,8 @@ stops the batch and prevents complete-policy application and callbacks. Earlier
 writes remain on disk. Baseline and service-unit writes remain separate from
 this batch, as do policy validation and application.
 
-The editable configuration defines the scaffold in
-`/etc/nftables/mdinfra/baseline.nft`. With default settings,
-`/etc/nftables/mdinfra/ruleset.nft` contains only these includes:
+The editable configuration defines the scaffold in `/etc/nftables/baseline.nft`.
+With default settings, `/etc/nftables/ruleset.nft` contains only these includes:
 
 ```nft
 include "./baseline.nft"
@@ -828,7 +827,7 @@ The libvirt deployment owns five integration templates under
 - `integration-with-nft.sh.j2` installs
   `/etc/libvirt/hooks/network.d/integration-with-nft`.
 - `integrate-with-libvirt.nft.j2` installs
-  `/etc/nftables/mdinfra/include.d/20-libvirt.nft`.
+  `/etc/nftables/include.d/20-libvirt.nft`.
 - `run-before-libvirtd.conf.j2` installs
   `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf`.
 - `restore-nftables.sh.j2` installs

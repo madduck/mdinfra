@@ -196,7 +196,7 @@ def test_service_loads_before_network() -> None:
     assert "RequiresMountsFor=/var/lib/mdinfra/nftables" in rendered
     assert f"ExecStart={policy.path} start" in rendered
     assert f"ExecReload={policy.path} load" in rendered
-    assert "source=/etc/nftables/mdinfra\n" in helper
+    assert "source=/etc/nftables\n" in helper
     assert "state=/var/lib/mdinfra/nftables\n" in helper
     assert "runtime=/run/mdinfra/nftables\n" in helper
     assert "ExecStop=" not in rendered

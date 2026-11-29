@@ -308,7 +308,7 @@ def policy_file(path: str, template: str, context: Mapping[str, Any]) -> Managed
 
 
 #: The directory that holds the managed nftables configuration.
-NFTABLES_DIR = "/etc/nftables/mdinfra"
+NFTABLES_DIR = "/etc/nftables"
 
 #: The directory that records the last policy applied on this boot.
 _RUNTIME = RUNTIME_PATH / "nftables"

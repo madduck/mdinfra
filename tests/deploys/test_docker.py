@@ -65,10 +65,10 @@ def test_firewall_integration(
     monkeypatch.setattr(FakeConnector, "run_shell_command", shell)
     add_deploy(state, deploy)
     run_ops(state)
-    rules = uploaded["/etc/nftables/mdinfra/include.d/20-docker.nft"]
+    rules = uploaded["/etc/nftables/include.d/20-docker.nft"]
     assert "table inet host_filter" in rules
     assert "set docker-ifaces" in rules
-    assert "docker-ifaces" not in uploaded["/etc/nftables/mdinfra/baseline.nft"]
+    assert "docker-ifaces" not in uploaded["/etc/nftables/baseline.nft"]
     assert "table=host_filter\n" in uploaded[_SYNC]
     assert "exec 9>/run/mdinfra/docker/nftables.lock\n" in uploaded[_SYNC]
     for service in ("docker.service", "nftables.service"):

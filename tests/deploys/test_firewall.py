@@ -48,9 +48,9 @@ def test_applies_complete_policy_after_services(
     assert service < final < start
     assert "systemctl restart nftables.service" not in commands
     assert state.results[host].error_ops == 0
-    baseline_text = uploaded["/etc/nftables/mdinfra/baseline.nft"]
-    complete = uploaded["/etc/nftables/mdinfra/ruleset.nft"]
-    assert "/etc/nftables/mdinfra/candidate.nft" not in uploaded
+    baseline_text = uploaded["/etc/nftables/baseline.nft"]
+    complete = uploaded["/etc/nftables/ruleset.nft"]
+    assert "/etc/nftables/candidate.nft" not in uploaded
     assert 'include "./baseline.nft"' in complete
     assert "type filter hook" not in complete
     assert "include " not in baseline_text
@@ -60,7 +60,7 @@ def test_applies_complete_policy_after_services(
     assert "chain output_policy {\n        accept" in baseline_text
     assert 'include "./local.d/*.nft"' in complete
     assert 'include "./include.d/*.nft"' in complete
-    rules = uploaded["/etc/nftables/mdinfra/include.d/50-syncthing_sync.nft"]
+    rules = uploaded["/etc/nftables/include.d/50-syncthing_sync.nft"]
     assert rules.count("tcp dport 22000") == 1
     assert "add rule inet firewall input_new" in rules
     assert f"{POLICY_TOOL} baseline" not in commands
@@ -89,8 +89,8 @@ def test_safety_hatch_is_independent_of_normal_ssh_policy(
     with patch.object(FakeConnector, "put_file", upload):
         add_deploy(state, deploy)
         run_ops(state)
-    baseline = uploaded["/etc/nftables/mdinfra/baseline.nft"]
-    complete = uploaded["/etc/nftables/mdinfra/ruleset.nft"].replace(
+    baseline = uploaded["/etc/nftables/baseline.nft"]
+    complete = uploaded["/etc/nftables/ruleset.nft"].replace(
         'include "./baseline.nft"', baseline
     )
     for policy in (baseline, complete):

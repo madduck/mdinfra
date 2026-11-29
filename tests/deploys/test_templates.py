@@ -24,9 +24,9 @@ from mdinfra.deploys import libvirt, mosh, motd
             mosh.ensure,
             {},
             "mosh/rule.j2",
-            "/etc/nftables/mdinfra/include.d/21-mosh.nft",
+            "/etc/nftables/include.d/21-mosh.nft",
         ),
-        (Firewall, {}, "nftables/ruleset.j2", "/etc/nftables/mdinfra/ruleset.nft"),
+        (Firewall, {}, "nftables/ruleset.j2", "/etc/nftables/ruleset.nft"),
         (
             libvirt.ensure_daemon,
             {"libvirt": {}},
