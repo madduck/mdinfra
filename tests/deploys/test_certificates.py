@@ -2,6 +2,7 @@
 
 import json
 from grp import getgrgid
+from hashlib import sha256
 from io import IOBase
 from os import getgid
 from pathlib import Path
@@ -31,6 +32,7 @@ _PUBLISH = "acmecert-publish.service"
 _SCRIPT = "/usr/local/libexec/mdinfra/certificates/publish"
 _HOME = "/var/lib/acmecert"
 _SUBSCRIBERS = f"{_HOME}/subscribers.json"
+_LOOK_UP_ACCOUNT = "getent passwd acmecert || true"
 _DATA = "/var/lib/mdinfra/certificates"
 _SYSTEMD = "/etc/systemd/system"
 RESPONSES = {
@@ -70,6 +72,11 @@ def uploads(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     def run_command(
         connector: FakeConnector, command: str | StringCommand, **kwargs: Any
     ) -> tuple[bool, CommandOutput]:
+        if str(command) == _LOOK_UP_ACCOUNT:
+            assert kwargs["_sudo"] is False
+        elif _SUBSCRIBERS in str(command):
+            assert kwargs["_sudo"] is True
+            assert kwargs["_sudo_user"] == "acmecert"
         if str(command).endswith(f'mv -fT -- "$tmp" {_SUBSCRIBERS}'):
             uploads[_SUBSCRIBERS] = kwargs["_stdin"]
             assert kwargs["_sudo"] is True
@@ -142,10 +149,65 @@ def test_context_installs_publication_before_queuing_renewal(
         commands.index(install_metadata)
     )
     assert commands.index(install_metadata) < queue
+    assert [cmd for cmd in commands if _SUBSCRIBERS in cmd] == [install_metadata]
     assert "/etc/letsencrypt/subscribers.json" not in installed
     assert all("/etc/mdinfra" not in cmd for cmd in commands)
     assert commands.index(f"chmod 755 {_SCRIPT}") < queue
     assert commands.index("systemctl daemon-reload") < queue
+
+
+@pytest.mark.parametrize(
+    ("user", "group", "mode", "matches", "changed"),
+    [
+        ("acmecert", "acmecert", "-rw-r--r--", True, False),
+        ("acmecert", "acmecert", "-rw-r--r--", False, True),
+        ("acmecert", "acmecert", "-rw-------", True, True),
+        ("acmecert", "root", "-rw-r--r--", True, True),
+        ("root", "acmecert", "-rw-r--r--", True, True),
+        ("acmecert", "acmecert", "lrwxrwxrwx", True, True),
+    ],
+)
+def test_inventory_writes_only_when_needed(
+    state: State,
+    host: Host,
+    uploads: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    user: str,
+    group: str,
+    mode: str,
+    matches: bool,
+    changed: bool,
+) -> None:
+    """Keep a matching regular file, but replace changed files and links."""
+    responses = cast(FakeConnector, host.connector).data["fake_responses"]
+    monkeypatch.setitem(
+        responses, _LOOK_UP_ACCOUNT, f"acmecert:x:999:999::{_HOME}:/usr/sbin/nologin"
+    )
+    monkeypatch.setitem(
+        responses,
+        f"! (test -e {_SUBSCRIBERS} ",
+        f"user={user} group={group} mode={mode} "
+        f"atime=1 mtime=1 ctime=1 size=3 '{_SUBSCRIBERS}'",
+    )
+    current = b"{}\n" if matches else b'{"example.org": ["nginx.service"]}\n'
+    monkeypatch.setitem(
+        responses,
+        f"sha256sum < {_SUBSCRIBERS}",
+        f"{sha256(current).hexdigest()}  -",
+    )
+
+    def configure() -> None:
+        with _certificates(immediate=False) as certs:
+            certs.issue(_WEB)
+
+    add_deploy(state, configure)
+    run_ops(state)
+    assert (_SUBSCRIBERS in uploads) == changed
+    if mode.startswith("l"):
+        assert not any(
+            f"sha256sum < {_SUBSCRIBERS}" in cmd
+            for cmd in cast(FakeConnector, host.connector).executed_commands
+        )
 
 
 def test_inventory_replaces_a_symlink_without_writing_through_it(

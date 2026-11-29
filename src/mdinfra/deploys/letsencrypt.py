@@ -11,6 +11,7 @@ from pyinfra.api.deploy import deploy
 from pyinfra.api.operation import operation
 from pyinfra.context import host
 from pyinfra.facts.files import Directory, File, Sha256File
+from pyinfra.facts.server import Command
 from pyinfra.operations import apt, systemd
 from pyinfra.operations import server as server_ops
 
@@ -54,6 +55,21 @@ def _replace_file(path: str, contents: str, *, group: str, mode: str) -> StringC
     )
 
 
+def _file_matches(
+    path: str, contents: str, *, user: str, group: str, mode: str
+) -> bool:
+    """Compare file metadata and contents with the operation's privileges."""
+    current = host.get_fact(File, path=path)
+    return bool(
+        current
+        and current["user"] == user
+        and current["group"] == group
+        and current["mode"] == int(mode)
+        and host.get_fact(Sha256File, path=path)
+        == sha256(contents.encode()).hexdigest()
+    )
+
+
 @operation()
 def _write_without_diff(
     *,
@@ -65,27 +81,21 @@ def _write_without_diff(
 ) -> Generator[StringCommand]:
     """Replace a file atomically without displaying its old or new contents."""
     contents = with_managed_header(render(), insert_after_line=header_line)
-    current = host.get_fact(File, path=path)
-    if (
-        current
-        and current["user"] == "root"
-        and current["group"] == group
-        and current["mode"] == int(mode)
-        and host.get_fact(Sha256File, path=path)
-        == sha256(contents.encode()).hexdigest()
-    ):
-        return
-
-    yield _replace_file(path, contents, group=group, mode=mode)
+    if not _file_matches(path, contents, user="root", group=group, mode=mode):
+        yield _replace_file(path, contents, group=group, mode=mode)
 
 
 @operation()
 def _write_subscribers(render: Callable[[], str]) -> Generator[StringCommand]:
-    """Write the public inventory without reading the account's home as root."""
-    # Do not query the file during planning. The account can be new on this host.
-    yield _replace_file(
-        str(CERTIFICATE_SUBSCRIBERS_PATH), render(), group="acmecert", mode="0644"
-    )
+    """Replace the inventory only if it differs, with the acmecert account."""
+    path, contents = str(CERTIFICATE_SUBSCRIBERS_PATH), render()
+    # Planning can run before useradd. Never inspect this path as root.
+    if host.get_fact(Command, command="getent passwd acmecert || true", _sudo=False):
+        if _file_matches(
+            path, contents, user="acmecert", group="acmecert", mode="0644"
+        ):
+            return
+    yield _replace_file(path, contents, group="acmecert", mode="0644")
 
 
 @operation()

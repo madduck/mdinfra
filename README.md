@@ -292,10 +292,12 @@ record a separate issue timestamp.
 
 The `subscribers` array lists the systemd services registered for the
 certificate with `use()`. Any user can read the list in
-`/var/lib/acmecert/subscribers.json`. The `acmecert` account writes it with mode
-`0644`. When you run `cert-info` as root, it reads the list with `acmecert`
-permissions. The array is empty if no service subscribes. It does not show
-whether a service is running or which certificate it serves.
+`/var/lib/acmecert/subscribers.json`. The deploy uses the `acmecert` account to
+compare the file and replaces it only if its contents, owner, group or mode
+differ. The file belongs to `acmecert:acmecert` and has mode `0644`. When you
+run `cert-info` as root, it reads the list with `acmecert` permissions. The
+array is empty if no service subscribes. It does not show whether a service is
+running or which certificate it serves.
 
 ### Postfix Submission client
 
