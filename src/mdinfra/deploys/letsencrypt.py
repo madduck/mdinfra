@@ -43,6 +43,17 @@ _HOOK = str(_LIBEXEC / "dehydrated-hook")
 CERTS_DIR = f"{_BASE_DIR}/certs"
 
 
+def _replace_file(path: str, contents: str, *, group: str, mode: str) -> StringCommand:
+    """Prepare the new file before replacing the destination."""
+    return StringCommand(
+        f"tmp=$(mktemp {quote(path)}.XXXXXX) && "
+        "trap 'rm -f -- \"$tmp\"' EXIT && "
+        f'cat > "$tmp" && chgrp {quote(group)} "$tmp" && chmod {quote(mode)} "$tmp" && '
+        f'mv -fT -- "$tmp" {quote(path)}',
+        _stdin=contents,
+    )
+
+
 @operation()
 def _write_without_diff(
     *,
@@ -50,13 +61,10 @@ def _write_without_diff(
     render: Callable[[], str],
     group: str,
     mode: str,
-    comment: str | None = "# {}",
     header_line: int = 0,
 ) -> Generator[StringCommand]:
     """Replace a file atomically without displaying its old or new contents."""
-    contents = with_managed_header(
-        render(), comment=comment, insert_after_line=header_line
-    )
+    contents = with_managed_header(render(), insert_after_line=header_line)
     current = host.get_fact(File, path=path)
     if (
         current
@@ -68,13 +76,15 @@ def _write_without_diff(
     ):
         return
 
-    # Keep contents off the command line and set permissions before replacement.
-    yield StringCommand(
-        f"tmp=$(mktemp {quote(path)}.XXXXXX) && "
-        "trap 'rm -f -- \"$tmp\"' EXIT && "
-        f'cat > "$tmp" && chgrp {quote(group)} "$tmp" && chmod {quote(mode)} "$tmp" && '
-        f'mv -fT -- "$tmp" {quote(path)}',
-        _stdin=contents,
+    yield _replace_file(path, contents, group=group, mode=mode)
+
+
+@operation()
+def _write_subscribers(render: Callable[[], str]) -> Generator[StringCommand]:
+    """Write the public inventory without reading the account's home as root."""
+    # Do not query the file during planning. The account can be new on this host.
+    yield _replace_file(
+        str(CERTIFICATE_SUBSCRIBERS_PATH), render(), group="acmecert", mode="0644"
     )
 
 
@@ -143,7 +153,6 @@ def _schedule_issuance(
         system=True,
         _sudo=True,
     )
-    ensure_directory(str(ACMECERT_HOME), group="acmecert", mode="2755")
     # Pyinfra's shell argument sets the login shell. It does not run commands.
     server_ops.user(  # nosec B604
         name=_("Create the certificate renewal account"),
@@ -155,6 +164,7 @@ def _schedule_issuance(
         system=True,
         _sudo=True,
     )
+    ensure_directory(str(ACMECERT_HOME), user="acmecert", group="acmecert", mode="2755")
     for path in (STATE_PATH, LOG_PATH, LIBEXEC_PATH):
         ensure_directory(str(path))
     ensure_directory(_BASE_DIR, user="acmecert", group="acmecert", mode="0700")
@@ -178,14 +188,11 @@ def _schedule_issuance(
                 subscribers=records
             )
 
-        _write_without_diff(
-            path=str(CERTIFICATE_SUBSCRIBERS_PATH),
+        _write_subscribers(
             render=render_subscribers,
-            group="root",
-            mode="0644",
-            comment=None,
             name=_("Install the certificate subscriber inventory"),
             _sudo=True,
+            _sudo_user="acmecert",
         )
 
     def render_credentials() -> str:

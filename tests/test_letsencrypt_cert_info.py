@@ -1,6 +1,8 @@
 """Exercise the certificate inventory against local PEM files and links."""
 
 import json
+import os
+import pwd
 import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -66,8 +68,16 @@ def script(tmp_path: Path) -> Path:
 
 
 def _run(script: Path) -> CompletedProcess[str]:
+    # Exercise the regular-user path even when the test runner is root.
+    runner = (
+        "import os, runpy, sys; os.geteuid = lambda: 1000; "
+        "runpy.run_path(sys.argv[1], run_name='__main__')"
+    )
     return run(  # nosec B603
-        [sys.executable, str(script)], text=True, capture_output=True, timeout=5
+        [sys.executable, "-c", runner, str(script)],
+        text=True,
+        capture_output=True,
+        timeout=5,
     )
 
 
@@ -177,6 +187,7 @@ def test_skips_permission_denied(
             raise PermissionError(path)
         return read_bytes(path)
 
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
     monkeypatch.setattr(Path, "iterdir", list_directory)
     monkeypatch.setattr(Path, "read_bytes", read_certificate)
     with pytest.raises(SystemExit) as result:
@@ -197,6 +208,101 @@ def test_skips_permission_denied(
             "not_after": _END.isoformat(),
         }
     ]
+
+
+@pytest.mark.parametrize("contents", [json.dumps({_WEB: ["nginx.service"]}), "{"])
+def test_root_reads_subscribers_with_acmecert_permissions(
+    script: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    contents: str,
+) -> None:
+    """Use only acmecert's permissions to open the file, then restore root."""
+    subscribers = script.parent / "subscribers.json"
+    subscribers.write_text(contents, encoding="utf-8")
+    issued = script.parent / "issued" / _WEB / "fullchain.pem"
+    issued.parent.mkdir(parents=True)
+    issued.write_bytes(_certificate(_WEB))
+    identity: tuple[int, int, list[int]] = (0, 0, [0, 42])
+    changes: list[tuple[int, int, list[int]]] = []
+    account = pwd.struct_passwd(("acmecert", "x", 123, 456, "", "", ""))
+
+    def set_uid(uid: int) -> None:
+        nonlocal identity
+        identity = (uid, identity[1], identity[2])
+        changes.append(identity)
+
+    def set_gid(gid: int) -> None:
+        nonlocal identity
+        assert identity[0] == 0
+        identity = (identity[0], gid, identity[2])
+        changes.append(identity)
+
+    def set_groups(groups: list[int]) -> None:
+        nonlocal identity
+        assert identity[0] == 0
+        identity = (identity[0], identity[1], groups)
+        changes.append(identity)
+
+    open_fd, read_bytes = os.open, Path.read_bytes
+
+    def open_subscribers(path: Path, flags: int) -> int:
+        assert path == subscribers
+        assert identity == (123, 456, [])
+        return open_fd(path, flags)
+
+    def read_certificate(path: Path) -> bytes:
+        assert path == issued
+        assert identity == (0, 0, [0, 42])
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_certificate)
+    monkeypatch.setattr(pwd, "getpwnam", lambda name: {"acmecert": account}[name])
+    monkeypatch.setattr(os, "geteuid", lambda: identity[0])
+    monkeypatch.setattr(os, "getegid", lambda: identity[1])
+    monkeypatch.setattr(os, "getgroups", lambda: identity[2])
+    monkeypatch.setattr(os, "seteuid", set_uid)
+    monkeypatch.setattr(os, "setegid", set_gid)
+    monkeypatch.setattr(os, "setgroups", set_groups)
+    monkeypatch.setattr(os, "open", open_subscribers)
+    with pytest.raises(SystemExit) as result:
+        run_path(str(script), run_name="__main__")
+
+    assert changes == [
+        (0, 0, []),
+        (0, 456, []),
+        (123, 456, []),
+        (0, 456, []),
+        (0, 0, []),
+        (0, 0, [0, 42]),
+    ]
+    output = capsys.readouterr()
+    if contents == "{":
+        assert result.value.code == 1
+        assert output.out == ""
+        assert "Expecting property name" in output.err
+    else:
+        assert result.value.code == 0
+        assert output.err == ""
+        assert json.loads(output.out)[0]["subscribers"] == ["nginx.service"]
+
+
+@pytest.mark.parametrize("symlink", [True, False], ids=["symlink", "fifo"])
+def test_inventory_rejects_a_non_regular_subscribers_file(
+    script: Path, symlink: bool
+) -> None:
+    """Do not read through links or wait on named pipes in the service home."""
+    path = script.parent / "subscribers.json"
+    if symlink:
+        target = script.parent / "target"
+        target.write_text("{}", encoding="utf-8")
+        path.symlink_to(target)
+    else:
+        os.mkfifo(path)
+    result = _run(script)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert str(path) in result.stderr
 
 
 def test_handles_no_certificates(script: Path) -> None:

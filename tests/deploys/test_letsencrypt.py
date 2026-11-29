@@ -119,7 +119,7 @@ def test_deploy_installs_and_queues_the_service(
         in commands
     )
     assert f"chmod 2755 {_HOME}" in commands
-    assert f"chown root:acmecert {_HOME}" in commands
+    assert f"chown acmecert:acmecert {_HOME}" in commands
     assert f"chmod 700 {_STATE}" in commands
     assert f"chown acmecert:acmecert {_STATE}" in commands
     assert f"chown acmecert:acmecert {_LOG}" in commands

@@ -223,8 +223,8 @@ name passed to `issue()`.
 
 When the context closes without an error, it installs dehydrated and `nsupdate`,
 a tool that updates DNS records. The `acmecert` account runs dehydrated. The
-account’s home directory, `/var/lib/acmecert`, belongs to `root:acmecert` with
-mode `2755`. Dehydrated keeps its private files in
+account’s home directory, `/var/lib/acmecert`, belongs to `acmecert:acmecert`
+with mode `2755`. Dehydrated keeps its private files in
 `/var/lib/mdinfra/letsencrypt`. After each renewal run, systemd starts a
 separate publisher. If a key or chain changes, the publisher selects both files
 together before it reloads the affected services. Each active service gets at
@@ -291,10 +291,11 @@ and end of the certificate’s validity in ISO 8601 UTC. The certificate does no
 record a separate issue timestamp.
 
 The `subscribers` array lists the systemd services registered for the
-certificate with `use()`. The command reads this list from
-`/var/lib/acmecert/subscribers.json`. The array is empty if no service
-subscribes. It does not show whether a service is running or which certificate
-it serves.
+certificate with `use()`. Any user can read the list in
+`/var/lib/acmecert/subscribers.json`. The `acmecert` account writes it with mode
+`0644`. When you run `cert-info` as root, it reads the list with `acmecert`
+permissions. The array is empty if no service subscribes. It does not show
+whether a service is running or which certificate it serves.
 
 ### Postfix Submission client
 

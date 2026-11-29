@@ -73,6 +73,7 @@ def uploads(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         if str(command).endswith(f'mv -fT -- "$tmp" {_SUBSCRIBERS}'):
             uploads[_SUBSCRIBERS] = kwargs["_stdin"]
             assert kwargs["_sudo"] is True
+            assert kwargs["_sudo_user"] == "acmecert"
         return run_shell_command(connector, command, **kwargs)
 
     monkeypatch.setattr(FakeConnector, "put_file", upload)
@@ -132,10 +133,13 @@ def test_context_installs_publication_before_queuing_renewal(
     install_metadata = next(
         cmd for cmd in commands if cmd.endswith(f'mv -fT -- "$tmp" {_SUBSCRIBERS}')
     )
-    assert 'chgrp root "$tmp" && chmod 0644 "$tmp"' in install_metadata
+    assert 'chgrp acmecert "$tmp" && chmod 0644 "$tmp"' in install_metadata
     queue = commands.index(f"systemctl start --no-block {_ACCOUNT}")
-    assert commands.index(f"chown root:acmecert {_HOME}") < commands.index(
+    assert commands.index(f"chown acmecert:acmecert {_HOME}") < commands.index(
         install_metadata
+    )
+    assert next(i for i, cmd in enumerate(commands) if cmd.startswith("useradd ")) < (
+        commands.index(install_metadata)
     )
     assert commands.index(install_metadata) < queue
     assert "/etc/letsencrypt/subscribers.json" not in installed
@@ -147,7 +151,7 @@ def test_context_installs_publication_before_queuing_renewal(
 def test_inventory_replaces_a_symlink_without_writing_through_it(
     installed: dict[str, str], host: Host, tmp_path: Path
 ) -> None:
-    """Do not trust a file left in a previously writable home directory."""
+    """Replace a link in the account's home without changing its target."""
     target = tmp_path / "other-file"
     target.write_text("keep this file", encoding="utf-8")
     metadata = tmp_path / "subscribers.json"
@@ -158,7 +162,7 @@ def test_inventory_replaces_a_symlink_without_writing_through_it(
     )
     group = quote(getgrgid(getgid()).gr_name)
     local_write = write.replace(_SUBSCRIBERS, quote(str(metadata))).replace(
-        "chgrp root ", f"chgrp {group} "
+        "chgrp acmecert ", f"chgrp {group} "
     )
     run(  # nosec B603, B607
         ["sh", "-c", local_write],
@@ -168,6 +172,7 @@ def test_inventory_replaces_a_symlink_without_writing_through_it(
         timeout=5,
     )
     assert not metadata.is_symlink()
+    assert metadata.stat().st_mode & 0o777 == 0o644
     assert metadata.read_text(encoding="utf-8") == installed[_SUBSCRIBERS]
     assert target.read_text(encoding="utf-8") == "keep this file"
 

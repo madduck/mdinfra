@@ -2,12 +2,14 @@
 """Print the current local Let's Encrypt certificates the caller can read."""
 
 import json
+import os
 import sys
 from collections.abc import Iterator
-from contextlib import suppress
 from datetime import timezone
 from gettext import gettext as _
 from pathlib import Path
+from pwd import getpwnam
+from stat import S_ISREG
 
 from cryptography import x509
 from cryptography.x509.oid import NameOID
@@ -91,11 +93,38 @@ def _inventory(
             }
 
 
-def _main() -> int:
-    subscribers: dict[str, list[str]] = {}
+def _read_subscribers() -> dict[str, list[str]]:
     try:
-        with suppress(FileNotFoundError):
-            subscribers = json.loads(SUBSCRIBERS.read_text(encoding="utf-8"))
+        fd = os.open(SUBSCRIBERS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd, encoding="utf-8") as source:
+        if not S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(_("Not a regular file: {path}.").format(path=SUBSCRIBERS))
+        return json.load(source)
+
+
+def _load_subscribers() -> dict[str, list[str]]:
+    if os.geteuid() != 0:
+        return _read_subscribers()
+
+    # The renewal account owns the directory. Do not open files there as root.
+    account = getpwnam("acmecert")
+    gid, groups = os.getegid(), os.getgroups()
+    try:
+        os.setgroups([])
+        os.setegid(account.pw_gid)
+        os.seteuid(account.pw_uid)
+        return _read_subscribers()
+    finally:
+        os.seteuid(0)
+        os.setegid(gid)
+        os.setgroups(groups)
+
+
+def _main() -> int:
+    try:
+        subscribers = _load_subscribers()
         certificates = [
             *_inventory(ISSUED, "issued", subscribers),
             *_inventory(PUBLISHED, "published", subscribers),
