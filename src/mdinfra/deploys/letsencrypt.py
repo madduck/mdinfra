@@ -8,7 +8,7 @@ from shlex import quote
 from jinja2 import Environment
 from pyinfra.api.command import StringCommand
 from pyinfra.api.deploy import deploy
-from pyinfra.api.operation import operation
+from pyinfra.api.operation import OperationMeta, operation
 from pyinfra.context import host
 from pyinfra.facts.files import Directory, File, Sha256File
 from pyinfra.facts.server import Command
@@ -108,6 +108,37 @@ def _register_account() -> Generator[StringCommand]:
         )
 
 
+@operation()
+def _queue_renewal(
+    domains: Callable[[], list[str | list[str]]],
+    prerequisites_changed: Callable[[], bool],
+) -> Generator[StringCommand]:
+    """Queue the service for setup changes, missing files or a failed run."""
+    status = host.get_fact(
+        Command,
+        command="systemctl show -p ActiveState --value acmecert.service || true",
+    )
+    if status in ("active", "activating"):
+        return
+
+    if not prerequisites_changed() and status != "failed":
+        # The timer owns routine expiry checks. Only look for missing files here.
+        checks = " && ".join(
+            f"test -s {quote(f'{CERTS_DIR}/{names[0]}/{filename}')}"
+            for entry in domains()
+            if (names := entry.split() if isinstance(entry, str) else entry)
+            for filename in ("fullchain.pem", "privkey.pem")
+        )
+        # Dehydrated owns these paths and uses symlinks to select issued files.
+        if not checks or host.get_fact(
+            Command, command=f"{checks} && echo ready || true", _sudo_user="acmecert"
+        ):
+            return
+
+    # Use the same unit as the timer so the two jobs cannot overlap.
+    yield StringCommand("systemctl start --no-block acmecert.service")
+
+
 @deploy(name=_DEPLOY_NAME)
 def ensure(
     *,
@@ -134,7 +165,8 @@ def ensure(
         tsig_key: Base64-encoded secret for signing DNS updates.
         domains: One string or list of names per certificate.
         hash_algo: Hash algorithm for signing DNS updates.
-        immediate: Queue a renewal before installing the daily timer.
+        immediate: Queue a renewal before installing the daily timer if setup
+            changes, files are missing or the service is in a failed state.
     """
     _schedule_issuance(
         server=server,
@@ -155,6 +187,7 @@ def _schedule_issuance(
     hash_algo: str,
     immediate: bool,
     subscribers: Mapping[str, set[str]] | None = None,
+    publication: tuple[OperationMeta, ...] = (),
 ) -> None:
     """Schedule issuance and, when supplied, install the subscriber inventory."""
     server_ops.group(
@@ -164,7 +197,7 @@ def _schedule_issuance(
         _sudo=True,
     )
     # Pyinfra's shell argument sets the login shell. It does not run commands.
-    server_ops.user(  # nosec B604
+    account = server_ops.user(  # nosec B604
         name=_("Create the certificate renewal account"),
         user="acmecert",
         group="acmecert",
@@ -177,9 +210,11 @@ def _schedule_issuance(
     ensure_directory(str(ACMECERT_HOME), user="acmecert", group="acmecert", mode="2755")
     for path in (STATE_PATH, LOG_PATH, LIBEXEC_PATH):
         ensure_directory(str(path))
-    ensure_directory(_BASE_DIR, user="acmecert", group="acmecert", mode="0700")
+    state_dir = ensure_directory(
+        _BASE_DIR, user="acmecert", group="acmecert", mode="0700"
+    )
     ensure_directory(_LOG, user="acmecert", group="acmecert")
-    apt.packages(
+    packages = apt.packages(
         name=_("Install dehydrated, DNS tools and the certificate parser"),
         packages=["dehydrated", "bind9-dnsutils", "python3-cryptography"],
         _sudo=True,
@@ -214,7 +249,7 @@ def _schedule_issuance(
         }
         return "".join(f"{key}={quote(value)}\n" for key, value in values.items())
 
-    _write_without_diff(
+    credentials = _write_without_diff(
         path=_CREDENTIALS,
         render=render_credentials,
         group="acmecert",
@@ -285,7 +320,7 @@ def _schedule_issuance(
             ),
         )
 
-    write_files(
+    configuration = write_files(
         managed_files=managed_files,
         name=_("Install dehydrated scripts and configuration"),
         _sudo=True,
@@ -297,7 +332,7 @@ def _schedule_issuance(
         )
 
     # An existing hook can contain credentials. Replace it before widening access.
-    _write_without_diff(
+    hook = _write_without_diff(
         path=_HOOK,
         render=render_dns_hook,
         mode="0755",
@@ -307,7 +342,7 @@ def _schedule_issuance(
         _sudo=True,
     )
 
-    _register_account(
+    registration = _register_account(
         name=_("Register the ACME account and accept the terms"),
         _sudo=True,
     )
@@ -326,10 +361,28 @@ def _schedule_issuance(
     service = write_template(service_unit, sudo=True)
     if immediate:
         reload_if_changed(service, name=_("Load the certificate renewal service"))
-        # Use the same unit as the timer so the two jobs cannot overlap.
-        server_ops.shell(
+
+        def prerequisites_changed() -> bool:
+            return any(
+                op.changed
+                for op in (
+                    account,
+                    state_dir,
+                    packages,
+                    credentials,
+                    configuration,
+                    hook,
+                    registration,
+                    service,
+                    *publication,
+                )
+            )
+
+        _queue_renewal(
             name=_("Queue certificate renewal without waiting for it to finish"),
-            commands="systemctl start --no-block acmecert.service",
+            # Keep host-specific domains out of Pyinfra's operation hash.
+            domains=lambda: domains,
+            prerequisites_changed=prerequisites_changed,
             _sudo=True,
         )
 

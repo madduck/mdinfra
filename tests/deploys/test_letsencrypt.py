@@ -10,6 +10,7 @@ import pytest
 from pyinfra.api.command import StringCommand
 from pyinfra.api.deploy import add_deploy
 from pyinfra.api.host import Host
+from pyinfra.api.operation import add_op
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
@@ -31,6 +32,13 @@ _LOG = "/var/log/mdinfra/letsencrypt"
 _ACCOUNTS = f"{_STATE}/accounts"
 _REGISTER = f"{_LIBEXEC}/dehydrated-wrapper --register --accept-terms"
 _QUEUE_RENEWAL = "systemctl start --no-block acmecert.service"
+_RENEWAL_STATUS = "systemctl show -p ActiveState --value acmecert.service || true"
+_CHECK_FILES = (
+    f"test -s {_STATE}/certs/www.example.org/fullchain.pem && "
+    f"test -s {_STATE}/certs/www.example.org/privkey.pem && "
+    f"test -s {_STATE}/certs/mail.example.org/fullchain.pem && "
+    f"test -s {_STATE}/certs/mail.example.org/privkey.pem && echo ready || true"
+)
 _EXAMPLE_TSIG = "$(printf 'literal secret')"
 _CREDENTIALS_TEXT = (
     "# Managed by mdinfra\n"
@@ -223,6 +231,66 @@ def test_deploy_can_skip_the_immediate_renewal(state: State, host: Host) -> None
         < commands.index("systemctl start acmecert.timer")
     )
     assert "systemctl enable acmecert.timer" in commands
+
+
+@pytest.mark.parametrize(
+    ("service_state", "changed", "ready", "has_domains", "queued"),
+    [
+        ("inactive", False, True, True, False),
+        ("inactive", False, False, True, True),
+        ("inactive", True, True, True, True),
+        ("failed", False, True, True, True),
+        ("activating", True, False, True, False),
+        ("active", False, False, True, False),
+        ("inactive", False, False, False, False),
+    ],
+)
+def test_immediate_renewal_skips_when_there_is_no_work(
+    state: State,
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    service_state: str,
+    changed: bool,
+    ready: bool,
+    has_domains: bool,
+    queued: bool,
+) -> None:
+    """Queue only when a run is needed and the service is not already running."""
+    connector = cast(FakeConnector, host.connector)
+    responses = connector.data["fake_responses"]
+    monkeypatch.setitem(responses, _RENEWAL_STATUS, service_state)
+    monkeypatch.setitem(responses, _CHECK_FILES, "ready" if ready else "")
+    original_run = FakeConnector.run_shell_command
+
+    def run_command(
+        connector: FakeConnector, command: str | StringCommand, **kwargs: Any
+    ) -> tuple[bool, CommandOutput]:
+        if str(command) == _CHECK_FILES:
+            assert kwargs["_sudo"] is True
+            assert kwargs["_sudo_user"] == "acmecert"
+        if str(command) == _QUEUE_RENEWAL:
+            assert kwargs["_sudo"] is True
+            assert not kwargs.get("_sudo_user")
+        return original_run(connector, command, **kwargs)
+
+    monkeypatch.setattr(FakeConnector, "run_shell_command", run_command)
+    domains: list[str | list[str]] = (
+        ["www.example.org example.org", ["mail.example.org"]] if has_domains else []
+    )
+    add_op(
+        state,
+        letsencrypt._queue_renewal,
+        domains=lambda: domains,
+        prerequisites_changed=lambda: changed,
+        _sudo=True,
+    )
+    run_ops(state)
+    assert (_QUEUE_RENEWAL in connector.executed_commands) == queued
+    assert any(msg.endswith("No changes") for msg in caplog.messages) != queued
+    assert (_CHECK_FILES in connector.executed_commands) == (
+        service_state == "inactive" and not changed and has_domains
+    )
 
 
 @pytest.mark.parametrize("mode", ["drwx------", "-rw-------"])

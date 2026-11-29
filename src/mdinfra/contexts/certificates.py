@@ -6,6 +6,8 @@ from gettext import gettext as _
 from shlex import join
 from typing import Self
 
+from pyinfra.api.operation import OperationMeta
+
 from ..constants import LIBEXEC_PATH, PUBLISHED_CERTIFICATES_PATH
 from ..deploys import letsencrypt
 from ..operations.files import ensure_directory, write_files, write_template
@@ -75,7 +77,8 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
             zone: DNS update zone and TSIG key name.
             tsig_key: Base64-encoded secret for signing DNS updates.
             hash_algo: Hash algorithm for signing DNS updates.
-            immediate: Queue renewal in the background as part of the deploy.
+            immediate: Queue renewal in the background if setup changes, files
+                are missing or the renewal service is in a failed state.
         """
         super().__init__()
         self._server = server
@@ -84,6 +87,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         self._hash_algo = hash_algo
         self._immediate = immediate
         self._subscribers: dict[str, set[str]] = {}
+        self._publication: tuple[OperationMeta, ...]
 
     def issue(self, name: str, *alt_names: str, group: str = "root") -> None:
         """Declare one certificate and who can read its published files.
@@ -165,7 +169,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                 ),
             )
 
-        write_files(
+        script = write_files(
             managed_files=publisher_files,
             trim=True,
             name=_("Install the certificate publisher"),
@@ -199,6 +203,7 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         reload_if_changed(
             publisher, hook, name=_("Load the certificate publisher units")
         )
+        self._publication = (script, publisher, hook)
 
     def _schedule(self) -> None:
         super()._schedule()
@@ -214,4 +219,5 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
                 ],
                 immediate=self._immediate,
                 subscribers=self._subscribers,
+                publication=self._publication,
             )

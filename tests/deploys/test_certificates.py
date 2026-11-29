@@ -12,12 +12,16 @@ from typing import Any, cast
 
 import pytest
 from pyinfra.api.command import StringCommand
+from pyinfra.api.config import Config
+from pyinfra.api.connect import connect_all
 from pyinfra.api.deploy import add_deploy, deploy
 from pyinfra.api.host import Host
+from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.connectors.util import CommandOutput
+from pyinfra.context import host as current_host
 
 from mdinfra.contexts.certificates import Certificates
 
@@ -282,6 +286,40 @@ def test_context_labels_publication_and_renewal_separately(
     assert publish_indices[0] < renewal_indices[0]
     commands = cast(FakeConnector, host.connector).executed_commands
     assert f"systemctl start --no-block {_ACCOUNT}" in commands
+
+
+def test_hosts_with_different_domains_share_the_queue_operation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Keep one operation for hosts that issue different certificates."""
+    inventory = Inventory(  # type: ignore[no-untyped-call]
+        (
+            [
+                (f"@fake/{name}", {**RESPONSES, "domain": name})
+                for name in (_WEB, _MAIL)
+            ],
+            {"fake_delay": 0, "fake_delay_jitter": 0},
+        )
+    )
+    state = State(inventory, Config())  # type: ignore[no-untyped-call]
+    connect_all(state)
+
+    def configure() -> None:
+        with _certificates() as certs:
+            certs.issue(current_host.data.domain)
+
+    add_deploy(state, configure)
+    run_ops(state)
+    assert (
+        sum(
+            "Starting operation: letsencrypt | Queue certificate renewal" in message
+            for message in caplog.messages
+        )
+        == 1
+    )
+    for host in inventory:
+        commands = cast(FakeConnector, host.connector).executed_commands
+        assert f"systemctl start --no-block {_ACCOUNT}" in commands
 
 
 def test_context_rejects_ambiguous_or_unsafe_subscriptions(state: State) -> None:

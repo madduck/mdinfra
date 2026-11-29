@@ -254,12 +254,17 @@ deploy runs `dehydrated --register --accept-terms` as `acmecert` before it
 installs the timer. This command accepts the certificate authority’s terms on
 your behalf.
 
-By default (`immediate=True`), the deploy queues a renewal in the background
-before it installs `acmecert.timer`. Pass `immediate=False` to skip that renewal
-and still install and start the timer. The timer runs daily with a random delay
-of up to three hours. On a new host, wait for the first publication before you
-start a service that needs the files. A subscription does not apply changes to
-the daemon’s own configuration.
+By default (`immediate=True`), the deploy queues a background run before it
+installs `acmecert.timer` if it changes renewal or publisher setup. It also
+queues a run if an issued chain or key is missing or empty, or if systemd marks
+the renewal service as failed. If renewal is already running or starting, the
+deploy skips that step. Pass `immediate=False` to install and start the timer
+without queuing a run. The timer handles routine expiry checks. It runs daily
+with a random delay of up to three hours.
+
+On a new host, wait for the first publication before you start a service that
+needs the files. A subscription does not apply changes to the daemon’s own
+configuration.
 
 To see the renewal and publication results, run
 `sudo journalctl -u acmecert.service -u acmecert-publish.service` on the target
