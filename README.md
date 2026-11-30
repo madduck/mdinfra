@@ -321,11 +321,13 @@ running or which certificate it serves.
 Call `mdinfra.deploys.postfix.client()` on Debian hosts that send mail through a
 Submission relay. Submission is the SMTP service that accepts outgoing mail from
 authorised clients. The deployment installs Postfix and writes
-`/etc/postfix/main.cf`. It keeps the SMTP listener on loopback and verifies the
+`/etc/postfix/main.cf`. By default, it listens only on loopback and verifies the
 relay’s TLS certificate. Declare a certificate that Postfix can use as a TLS
 client in the open `Certificates` context.
 
 ```python
+from pyinfra import host
+
 from mdinfra.contexts.certificates import Certificates
 from mdinfra.deploys import postfix
 
@@ -338,13 +340,25 @@ with Certificates(
     tsig_key=dns_update_secret,
 ) as certificates:
     certificates.issue(client.certificate)
-    postfix.client(settings=client, certificates=certificates)
+    postfix.client(
+        settings=client,
+        certificates=certificates,
+        postfix=host.data.get("postfix", {}),
+    )
 ```
 
 `Relay` takes the DNS name that the client uses to connect and verify TLS. The
-port defaults to `587`. The deployment reloads Postfix after a configuration
-change. If the listening address setting changes, the deployment restarts
-Postfix instead. A certificate update only triggers a reload.
+port defaults to `587`.
+
+To add or change `main.cf` parameters, put them in the `postfix` host data
+mapping. Use single-line strings for values. For example, set
+`smtp_tls_loglevel` to `"2"` to change the TLS logging level. The deployment
+sets `relayhost`, `smtp_tls_chain_files`, and `canonical_maps`. Do not put these
+parameters in the mapping.
+
+The deployment reloads Postfix after a configuration change. If
+`inet_interfaces` changes, it restarts Postfix instead. A certificate update
+only triggers a reload.
 
 To rewrite `root` in sender and recipient addresses, pass `root_recipient` with
 the replacement mailbox address. Omit it to leave those addresses alone.

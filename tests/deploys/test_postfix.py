@@ -108,13 +108,33 @@ def test_client_uses_managed_tls_and_limits_listeners(
 
     add_deploy(state, configure)
     run_ops(state)
-    main = uploaded[_MAIN]
-    assert "inet_interfaces = loopback-only\n" in main
-    assert f"myhostname = {_CERT}\n" in main
-    assert f"relayhost = [{_RELAY}]:1587\n" in main
-    assert "smtp_tls_security_level = secure\n" in main
     base = f"/var/lib/mdinfra/certificates/{_CERT}/current"
-    assert f"smtp_tls_chain_files = {base}/privkey.pem, {base}/fullchain.pem\n" in main
+    assert [line for line in uploaded[_MAIN].splitlines() if line] == [
+        "# Managed by mdinfra",
+        "compatibility_level = 3.6",
+        f"myhostname = {_CERT}",
+        "mydestination = $myhostname, localhost.$mydomain, localhost",
+        "inet_interfaces = loopback-only",
+        "mynetworks_style = host",
+        "smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination",
+        f"relayhost = [{_RELAY}]:1587",
+        "smtp_tls_security_level = secure",
+        "smtp_tls_secure_cert_match = nexthop",
+        "smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt",
+        f"smtp_tls_chain_files = {base}/privkey.pem, {base}/fullchain.pem",
+        "smtp_tls_mandatory_protocols = TLSv1.3",
+        "smtp_tls_mandatory_ciphers = high",
+        "smtp_tls_loglevel = 1",
+        "alias_maps = hash:/etc/aliases",
+        "alias_database = hash:/etc/aliases",
+        "biff = no",
+        "append_dot_mydomain = no",
+        "allow_percent_hack = no",
+        "disable_vrfy_command = yes",
+        "recipient_delimiter = +",
+        "smtpd_helo_required = yes",
+        "strict_rfc821_envelopes = yes",
+    ]
     assert f"publish {_CERT} root postfix.service\n" in uploaded[_PUBLISHER]
     assert _MASTER not in uploaded
     commands = connector.executed_commands
@@ -122,6 +142,95 @@ def test_client_uses_managed_tls_and_limits_listeners(
     assert "systemctl enable postfix.service" in commands
     assert any("debconf-set-selections" in c for c in commands) is not installed
     assert not any("exim" in c for c in commands)
+
+
+@pytest.mark.parametrize(
+    ("previous", "action"), [("loopback-only", "restart"), ("all", "reload")]
+)
+def test_client_merges_host_postfix_settings(
+    state: State,
+    host: Host,
+    uploaded: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    previous: str,
+    action: str,
+) -> None:
+    """Add or change settings and restart only when the listener value changes."""
+    connector = cast(FakeConnector, host.connector)
+    monkeypatch.setitem(connector.data["fake_responses"], _PREVIOUS, previous)
+    host.data.postfix = {
+        "inet_interfaces": "all",
+        "smtp_tls_loglevel": "2",
+        "smtpd_banner": "$myhostname ESMTP",
+    }
+
+    def configure() -> None:
+        with Certificates(
+            server="dns.example.org",
+            zone="validation.example.org",
+            tsig_key="dGVzdA==",
+            immediate=False,
+        ) as certs:
+            certs.issue(_CERT)
+            postfix.client(
+                settings=postfix.SubmissionClient(postfix.Relay(_RELAY), _CERT),
+                certificates=certs,
+                postfix=current_host.data.get("postfix", {}),
+            )
+
+    add_deploy(state, configure)
+    run_ops(state)
+    lines = uploaded[_MAIN].splitlines()
+    assert lines.count("inet_interfaces = all") == 1
+    assert "inet_interfaces = loopback-only" not in lines
+    assert lines.count("smtp_tls_loglevel = 2") == 1
+    assert "smtp_tls_loglevel = 1" not in lines
+    assert "smtpd_banner = $myhostname ESMTP" in lines
+    assert f"relayhost = [{_RELAY}]:587" in lines
+    assert any(
+        f"systemctl {action} postfix.service" in cmd
+        for cmd in connector.executed_commands
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("relayhost", "other.example.org", "managed by the deploy"),
+        ("smtp_tls_chain_files", "/etc/postfix/client.pem", "managed by the deploy"),
+        ("canonical_maps", "", "managed by the deploy"),
+        ("bad = name", "example.org", "Invalid main.cf entry"),
+        (
+            "smtpd_banner",
+            "Hello\nrelayhost = other.example.org",
+            "Invalid main.cf entry",
+        ),
+        (
+            "smtpd_banner",
+            "Hello\rrelayhost = other.example.org",
+            "Invalid main.cf entry",
+        ),
+    ],
+)
+def test_client_rejects_managed_or_invalid_postfix_settings(
+    state: State, key: str, value: str, message: str
+) -> None:
+    """Reject overrides that can bypass settings the deployment owns."""
+
+    def configure() -> None:
+        certs = Certificates(
+            server="dns.example.org",
+            zone="validation.example.org",
+            tsig_key="dGVzdA==",
+        )
+        postfix.client(
+            settings=postfix.SubmissionClient(postfix.Relay(_RELAY), _CERT),
+            certificates=certs,
+            postfix={key: value},
+        )
+
+    with pytest.raises(ValueError, match=message):
+        add_deploy(state, configure)
 
 
 @pytest.mark.parametrize(

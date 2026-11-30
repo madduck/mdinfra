@@ -1,29 +1,3 @@
-compatibility_level = 3.6
-myhostname = {{ hostname }}
-mydestination = $myhostname, localhost.$mydomain, localhost
-
-inet_interfaces = loopback-only
-mynetworks_style = host
-smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
-
-relayhost = [{{ relay.host }}]:{{ relay.port }}
-smtp_tls_security_level = secure
-smtp_tls_secure_cert_match = nexthop
-smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
-smtp_tls_chain_files = {{ tls.private_key }}, {{ tls.fullchain }}
-smtp_tls_mandatory_protocols = TLSv1.3
-smtp_tls_mandatory_ciphers = high
-smtp_tls_loglevel = 1
-
-alias_maps = hash:/etc/aliases
-alias_database = hash:/etc/aliases
-{% if canonical_map -%}
-canonical_maps = {{ canonical_map }}
-{% endif -%}
-biff = no
-append_dot_mydomain = no
-allow_percent_hack = no
-disable_vrfy_command = yes
-recipient_delimiter = +
-smtpd_helo_required = yes
-strict_rfc821_envelopes = yes
+{% for name, value in parameters.items() -%}
+{{ name }} = {{ value }}
+{% endfor -%}

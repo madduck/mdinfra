@@ -42,6 +42,7 @@ _CONFIG = "/etc/postfix"
 _RELAY_MAP = f"{_CONFIG}/relay_ccerts.hash"
 _ROOT_MAP = f"{_CONFIG}/root-rewrite"
 _RELAY_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
+_MAIN_PARAMETER = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,22 +107,60 @@ def client(
     settings: SubmissionClient,
     certificates: Certificates,
     root_recipient: str | None = None,
+    postfix: Mapping[str, str] | None = None,
 ) -> None:
-    """Configure a loopback-only Postfix client for authenticated Submission.
+    """Configure a Postfix client for authenticated Submission.
 
     Args:
         settings: Outbound relay and primary name of the managed certificate.
         certificates: Open context in which the client certificate is declared.
         root_recipient: Address to use in place of root in mail addresses.
+        postfix: Additional or replacement main.cf parameters with single-line
+            string values. The deploy owns relayhost, smtp_tls_chain_files,
+            and canonical_maps.
 
     Raises:
-        ValueError: If the root recipient is empty or contains whitespace.
+        ValueError: If the root recipient is empty or contains whitespace, or
+            an override uses a managed parameter, invalid name, or line break.
     """
     if root_recipient is not None and (
         not root_recipient or any(character.isspace() for character in root_recipient)
     ):
         raise ValueError(_("The root recipient must be a single mailbox address"))
+    overrides = postfix or {}
+    for key, value in overrides.items():
+        if key in {"relayhost", "smtp_tls_chain_files", "canonical_maps"}:
+            raise ValueError(_("{key} is managed by the deploy").format(key=key))
+        if not _MAIN_PARAMETER.fullmatch(key) or "\n" in value or "\r" in value:
+            raise ValueError(_("Invalid main.cf entry for {key!r}").format(key=key))
     tls = certificates.use(settings.certificate, service=_SERVICE)
+    parameters = {
+        "compatibility_level": "3.6",
+        "myhostname": host.get_fact(Hostname, fqdn=True, _sudo=False),
+        "mydestination": "$myhostname, localhost.$mydomain, localhost",
+        "inet_interfaces": "loopback-only",
+        "mynetworks_style": "host",
+        "smtpd_relay_restrictions": "permit_mynetworks, reject_unauth_destination",
+        "relayhost": f"[{settings.relay.host}]:{settings.relay.port}",
+        "smtp_tls_security_level": "secure",
+        "smtp_tls_secure_cert_match": "nexthop",
+        "smtp_tls_CAfile": "/etc/ssl/certs/ca-certificates.crt",
+        "smtp_tls_chain_files": f"{tls.private_key}, {tls.fullchain}",
+        "smtp_tls_mandatory_protocols": "TLSv1.3",
+        "smtp_tls_mandatory_ciphers": "high",
+        "smtp_tls_loglevel": "1",
+        "alias_maps": "hash:/etc/aliases",
+        "alias_database": "hash:/etc/aliases",
+        **({"canonical_maps": f"texthash:{_ROOT_MAP}"} if root_recipient else {}),
+        "biff": "no",
+        "append_dot_mydomain": "no",
+        "allow_percent_hack": "no",
+        "disable_vrfy_command": "yes",
+        "recipient_delimiter": "+",
+        "smtpd_helo_required": "yes",
+        "strict_rfc821_envelopes": "yes",
+        **overrides,
+    }
     previous = host.get_fact(
         Command,
         command=f"if test -f {_CONFIG}/main.cf && command -v postconf >/dev/null; "
@@ -134,14 +173,7 @@ def client(
         main = ManagedFile(
             f"{_CONFIG}/main.cf",
             "postfix/client.main.cf.j2",
-            {
-                "hostname": host.get_fact(Hostname, fqdn=True, _sudo=False),
-                "relay": settings.relay,
-                "tls": tls,
-                "canonical_map": f"texthash:{_ROOT_MAP}"
-                if root_recipient is not None
-                else None,
-            },
+            {"parameters": parameters},
             "0644",
             "root",
             "root",
@@ -173,7 +205,7 @@ def client(
             _sudo=True,
         )
     # Postfix needs a stop and start to change its listening addresses.
-    _apply_changes(config, restart=previous != "loopback-only")
+    _apply_changes(config, restart=previous != parameters["inet_interfaces"].strip())
     _enable()
 
 
