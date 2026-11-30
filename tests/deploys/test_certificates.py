@@ -7,6 +7,7 @@ from io import IOBase
 from os import getgid
 from pathlib import Path
 from shlex import quote
+from stat import S_IMODE
 from subprocess import CompletedProcess, run  # nosec B404
 from typing import Any, cast
 
@@ -466,9 +467,10 @@ def test_publish_only_changed_certificates_and_reload_only_subscribers(
 
     current = publisher.state / _WEB / "current"
     first = current.readlink()
-    for file in ("fullchain.pem", "privkey.pem"):
-        assert (current / file).stat().st_mode & 0o777 == 0o640
-    assert current.stat().st_mode & 0o777 == 0o750
+    assert S_IMODE(current.parent.stat().st_mode) == 0o2755
+    assert S_IMODE(current.stat().st_mode) == 0o2755
+    assert S_IMODE((current / "fullchain.pem").stat().st_mode) == 0o644
+    assert S_IMODE((current / "privkey.pem").stat().st_mode) == 0o640
     publisher.publish()
     assert current.readlink() == first
     assert publisher.reloads == [_DOVECOT, _NGINX]
@@ -490,6 +492,38 @@ def test_publish_only_changed_certificates_and_reload_only_subscribers(
     assert (current / "fullchain.pem").read_text() == "chain 2"
     assert (current / "privkey.pem").read_text() == "key 2"
     assert publisher.reloads[-2:] == [_DOVECOT, _NGINX]
+
+
+@pytest.mark.parametrize("issued_pair_ready", [True, False])
+def test_publish_corrects_permissions_on_existing_slots(
+    publisher: Publisher, issued_pair_ready: bool
+) -> None:
+    """Fix both published slots without switching slots or reloading services."""
+    dest = publisher.state / _WEB
+    current = dest / "current"
+    publisher.issue(_MAIL, 1)
+    for serial in (1, 2):
+        publisher.issue(_WEB, serial)
+        publisher.publish()
+    selected = current.readlink()
+    reloads = publisher.reloads
+    slots = (dest / "slot-a", dest / "slot-b")
+    dest.chmod(0o2750)
+    for slot in slots:
+        slot.chmod(0o2750)
+        (slot / "fullchain.pem").chmod(0o640)
+    if not issued_pair_ready:
+        (publisher.source / _WEB / "privkey.pem").unlink()
+
+    publisher.publish()
+
+    assert current.readlink() == selected
+    assert publisher.reloads == reloads
+    assert S_IMODE(dest.stat().st_mode) == 0o2755
+    for slot in slots:
+        assert S_IMODE(slot.stat().st_mode) == 0o2755
+        assert S_IMODE((slot / "fullchain.pem").stat().st_mode) == 0o644
+        assert S_IMODE((slot / "privkey.pem").stat().st_mode) == 0o640
 
 
 def test_failed_reload_is_retried_without_republishing(publisher: Publisher) -> None:

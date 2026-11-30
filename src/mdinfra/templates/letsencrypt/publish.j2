@@ -6,6 +6,14 @@ source={{ source_dir }}
 pending="$STATE_DIRECTORY/.pending"
 install -d -m 0700 -- "$pending"
 
+set_pair_permissions() (
+  directory=$1 group=$2
+  chgrp -- "$group" "$directory" "$directory/fullchain.pem" "$directory/privkey.pem"
+  chmod 0644 -- "$directory/fullchain.pem"
+  chmod 0640 -- "$directory/privkey.pem"
+  chmod 2755 -- "$directory"
+)
+
 publish() (
   name=$1 group=$2
   shift 2
@@ -13,16 +21,27 @@ publish() (
   dest="$STATE_DIRECTORY/$name"
 
   # Follow dehydrated's links only with the renewal account's access.
-  if ! runuser -u acmecert -- test -s "$issued/fullchain.pem" ||
-     ! runuser -u acmecert -- test -s "$issued/privkey.pem"; then
+  ready=0
+  if runuser -u acmecert -- test -s "$issued/fullchain.pem" &&
+     runuser -u acmecert -- test -s "$issued/privkey.pem"; then
+    ready=1
+  fi
+  if [ "$ready" = 0 ] && [ ! -d "$dest" ]; then
     return 0
   fi
 
-  install -d -m 0750 -g "$group" -- "$dest"
+  # Apply permissions to both published slots, even without a new pair.
+  for slot in "$dest/slot-a" "$dest/slot-b"; do
+    [ -d "$slot" ] || continue
+    set_pair_permissions "$slot" "$group"
+  done
+  install -d -m 2755 -g "$group" -- "$dest"
+  [ "$ready" = 1 ] || return 0
+
   stage=$(mktemp -d "$dest/.incoming.XXXXXXXX")
   trap 'rm -rf -- "$stage"' EXIT
   pair="$stage/pair"
-  install -d -m 0750 -g "$group" -- "$pair"
+  mkdir -- "$pair"
   for file in fullchain.pem privkey.pem; do
     runuser -u acmecert -- cat -- "$issued/$file" > "$pair/$file"
   done
@@ -30,13 +49,10 @@ publish() (
   selected="$dest/current"
   if cmp -s -- "$pair/fullchain.pem" "$selected/fullchain.pem" &&
      cmp -s -- "$pair/privkey.pem" "$selected/privkey.pem"; then
-    chgrp -- "$group" "$selected/." "$selected/fullchain.pem" "$selected/privkey.pem"
-    chmod 0640 -- "$selected/fullchain.pem" "$selected/privkey.pem"
     return 0
   fi
 
-  chgrp -- "$group" "$pair/fullchain.pem" "$pair/privkey.pem"
-  chmod 0640 -- "$pair/fullchain.pem" "$pair/privkey.pem"
+  set_pair_permissions "$pair" "$group"
 
   # Write the inactive slot and select both files in one rename.
   slot=slot-a

@@ -90,14 +90,15 @@ class Certificates(DeployContext[tuple[tuple[str, ...], str]]):
         self._publication: tuple[OperationMeta, ...]
 
     def issue(self, name: str, *alt_names: str, group: str = "root") -> None:
-        """Declare one certificate and who can read its published files.
+        """Declare one certificate and which group can read its private key.
 
         The publisher installs the files even if no service subscribes.
+        Any local user can read the published certificate chain.
 
         Args:
             name: Lowercase primary DNS name without a wildcard.
             *alt_names: Additional DNS names, which can start with ``*.``.
-            group: Existing group allowed to read the files. Defaults to root.
+            group: Existing group allowed to read the private key. Defaults to root.
 
         Raises:
             RuntimeError: If the context is not open on the current host.

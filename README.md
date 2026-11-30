@@ -221,6 +221,11 @@ to `issue()`. All subscribers to that certificate use the key and chain in
 `/var/lib/mdinfra/certificates/<name>/current`. Here, `<name>` is the primary
 name passed to `issue()`.
 
+Any local user can read the published chain (`fullchain.pem`, mode `0644`). Only
+root and the configured group can read the private key (`privkey.pem`, mode
+`0640`). Each certificate directory and each slot directory (`slot-a` or
+`slot-b`) has mode `2755`.
+
 When the context closes without an error, it installs dehydrated and `nsupdate`,
 a tool that updates DNS records. The `acmecert` account runs dehydrated. The
 account’s home directory, `/var/lib/acmecert`, belongs to `acmecert:acmecert`
@@ -282,11 +287,10 @@ command prints a JSON array. It lists the current files from dehydrated as
 `issued` and the current copies for services as `published`. A certificate can
 appear in both stores.
 
-If your account cannot read a certificate, the command omits it and prints no
-warning. Without `sudo`, your account can list the published certificates it can
-read. To include restricted certificates, run `sudo /usr/local/bin/cert-info`.
-The command omits old copies and certificates that do not yet have a
-`fullchain.pem` file.
+Without `sudo`, you can list the published certificates. To include issued
+certificates from dehydrated’s private directory, run
+`sudo /usr/local/bin/cert-info`. The command omits old copies, unreadable
+certificates and certificates without a `fullchain.pem` file.
 
 Each entry gives the directory `name`, the `store`, and the `paths` of the
 certificate, chain, full chain and private key files that exist. The command
