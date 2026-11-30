@@ -1,6 +1,7 @@
 #!/usr/bin/python3
-"""Print the current local Let's Encrypt certificates the caller can read."""
+"""List readable Let's Encrypt certificates and their fingerprints."""
 
+import hashlib
 import json
 import os
 import sys
@@ -12,11 +13,20 @@ from pwd import getpwnam
 from stat import S_ISREG
 
 from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import NameOID
 
 ISSUED = Path({{ issued_dir | tojson }})
 PUBLISHED = Path({{ published_dir | tojson }})
 SUBSCRIBERS = Path({{ subscribers_path | tojson }})
+
+
+def _fingerprints(der: bytes) -> dict[str, str]:
+    # MD5 and SHA-1 are for comparison with legacy tools, not verification.
+    return {
+        name: hashlib.new(name, der, usedforsecurity=False).hexdigest()
+        for name in ("md5", "sha1", "sha256", "sha512")
+    }
 
 
 def _certificate_info(directory: Path) -> dict[str, object] | None:
@@ -65,6 +75,14 @@ def _certificate_info(directory: Path) -> dict[str, object] | None:
         ],
         "not_before": start.isoformat(),
         "not_after": end.isoformat(),
+        "fingerprints": {
+            "certificate": _fingerprints(certificate.public_bytes(Encoding.DER)),
+            "public_key": _fingerprints(
+                certificate.public_key().public_bytes(
+                    Encoding.DER, PublicFormat.SubjectPublicKeyInfo
+                )
+            ),
+        },
     }
 
 

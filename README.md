@@ -295,6 +295,13 @@ Subject Alternative Name extension. `not_before` and `not_after` give the start
 and end of the certificate’s validity in ISO 8601 UTC. The certificate does not
 record a separate issue timestamp.
 
+The `fingerprints` object contains `certificate` and `public_key` objects for
+the first certificate in `fullchain.pem`. A fingerprint is a hash of data in a
+fixed format. The command hashes the DER bytes of the certificate and the DER
+bytes of its public key in SubjectPublicKeyInfo format. Each object contains
+`md5`, `sha1`, `sha256` and `sha512` as lowercase hex strings without colons.
+Use MD5 and SHA-1 only to compare values from legacy tools.
+
 The `subscribers` array lists the systemd services registered for the
 certificate with `use()`. Any user can read the list in
 `/var/lib/acmecert/subscribers.json`. The deploy uses the `acmecert` account to

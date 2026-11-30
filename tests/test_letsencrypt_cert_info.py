@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.x509.oid import NameOID
 
@@ -50,6 +50,26 @@ def _certificate(cn: str | None, *, names: bool = False, end: datetime = _END) -
             critical=cn is None,
         )
     return builder.sign(key, algorithm=None).public_bytes(serialization.Encoding.PEM)
+
+
+def _fingerprints(pem: bytes) -> dict[str, dict[str, str]]:
+    certificate = x509.load_pem_x509_certificate(pem)
+    public_key = certificate.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    algorithms = (
+        hashes.MD5(),  # nosec B303
+        hashes.SHA1(),  # nosec B303
+        hashes.SHA256(),
+        hashes.SHA512(),
+    )
+    certificates, public_keys = {}, {}
+    for algorithm in algorithms:
+        certificates[algorithm.name] = certificate.fingerprint(algorithm).hex()
+        digest = hashes.Hash(algorithm)
+        digest.update(public_key)
+        public_keys[algorithm.name] = digest.finalize().hex()
+    return {"certificate": certificates, "public_key": public_keys}
 
 
 @pytest.fixture
@@ -90,7 +110,7 @@ def _list(script: Path) -> list[dict[str, Any]]:
 
 
 def test_reports_issued_and_published_copies(script: Path) -> None:
-    """Read the selected leaf in each store and report stable file paths."""
+    """Report the paths and fingerprints of the selected leaf in each store."""
     issued = script.parent / "issued" / _WEB
     issued.mkdir(parents=True)
     chain = _certificate("ca.example.org")
@@ -111,7 +131,8 @@ def test_reports_issued_and_published_copies(script: Path) -> None:
     active.mkdir(parents=True)
     stale.mkdir()
     earlier = _END.replace(month=3)
-    (active / "fullchain.pem").write_bytes(_certificate(_WEB, names=True, end=earlier))
+    published_leaf = _certificate(_WEB, names=True, end=earlier)
+    (active / "fullchain.pem").write_bytes(published_leaf)
     (active / "privkey.pem").touch()
     (stale / "fullchain.pem").write_bytes(leaf)
     current = pub / "current"
@@ -135,6 +156,7 @@ def test_reports_issued_and_published_copies(script: Path) -> None:
             "subject_alt_names": _NAMES,
             "not_before": _START.isoformat(),
             "not_after": _END.isoformat(),
+            "fingerprints": _fingerprints(leaf),
         },
         {
             "name": _WEB,
@@ -147,6 +169,7 @@ def test_reports_issued_and_published_copies(script: Path) -> None:
             "subject_alt_names": _NAMES,
             "not_before": _START.isoformat(),
             "not_after": earlier.isoformat(),
+            "fingerprints": _fingerprints(published_leaf),
         },
     ]
 
@@ -165,9 +188,10 @@ def test_skips_permission_denied(
     restricted = (
         issued / _WEB if deny_store else published / "a.example.org" / "current"
     ) / "fullchain.pem"
+    leaf = _certificate(_WEB)
     for certificate in (visible, restricted):
         certificate.parent.mkdir(parents=True)
-        certificate.write_bytes(_certificate(_WEB))
+        certificate.write_bytes(leaf)
     subscribers = ["nginx.service"] if deny_store else []
     if deny_store:
         (script.parent / "subscribers.json").write_text(
@@ -206,6 +230,7 @@ def test_skips_permission_denied(
             "subject_alt_names": [],
             "not_before": _START.isoformat(),
             "not_after": _END.isoformat(),
+            "fingerprints": _fingerprints(leaf),
         }
     ]
 
