@@ -678,7 +678,9 @@ Stopping the systemd unit leaves the current firewall active.
 
 The firewall context installs the `nftables` package if it is missing. It leaves
 package upgrades to the host's package policy. It also writes the ruleset and
-starts a systemd unit that loads the ruleset before the network comes up.
+starts a systemd unit that loads the ruleset before the network comes up. When
+systemd enables `nftables.service`, it also makes the unit available as
+`nft.service`.
 
 Override `templates/nftables/baseline.j2` to change the scaffold. Override
 `templates/nftables/ruleset.j2` to change the complete policy wrapper. The

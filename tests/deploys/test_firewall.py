@@ -48,6 +48,9 @@ def test_applies_complete_policy_after_services(
     assert service < final < start
     assert "systemctl restart nftables.service" not in commands
     assert state.results[host].error_ops == 0
+    unit = uploaded["/etc/systemd/system/nftables.service"]
+    install = unit.split("\n[Install]\n", 1)[1].split("\n[", 1)[0]
+    assert "Alias=nft.service" in install.splitlines()
     baseline_text = uploaded["/etc/nftables/baseline.nft"]
     complete = uploaded["/etc/nftables/ruleset.nft"]
     assert "/etc/nftables/candidate.nft" not in uploaded
