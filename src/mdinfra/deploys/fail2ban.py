@@ -42,7 +42,7 @@ def ensure(*, firewall: Firewall, sudoers: Sudoers) -> None:
     )
     apt.packages(
         name=_("Install Fail2Ban and its nftables and journal dependencies"),
-        packages=["fail2ban", "nftables", "python3-systemd"],
+        packages=["fail2ban", "nftables"],
         _sudo=True,
     )
     server.group(

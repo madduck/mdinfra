@@ -6,7 +6,6 @@ from gettext import gettext as _
 from typing import TYPE_CHECKING
 
 from pyinfra.api.deploy import deploy
-from pyinfra.operations import apt
 
 from ..constants import LIBEXEC_PATH, STATE_PATH
 from ..nftables import STATE_DIR
@@ -48,7 +47,6 @@ def ensure(*, firewall: Firewall) -> None:
     )
     # The name identifies the callback owner. The blocklist has no daemon.
     firewall.on_reload("mdinfra-blocklist.service", callback=_RESTORE)
-    apt.packages(name=_("Install Python for ban"), packages="python3", _sudo=True)
     ensure_directory(str(_LIBEXEC))
     ensure_directory(_STATE, mode="0700")
     context = {
