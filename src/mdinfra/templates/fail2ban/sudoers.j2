@@ -1,0 +1,10 @@
+Cmnd_Alias FAIL2BAN_CLIENT = \
+  /usr/bin/fail2ban-client status, \
+  /usr/bin/fail2ban-client status *, \
+  /usr/bin/fail2ban-client unban *, \
+  /usr/bin/fail2ban-client banned, \
+  /usr/bin/fail2ban-client banned *, \
+  /usr/bin/fail2ban-client ^get [[:alnum:]_.-]+ banned$
+
+# Allow Fail2Ban administrators to view status and remove bans.
+%{{ group }} LOCALHOST = (root) NOPASSWD: FAIL2BAN_CLIENT

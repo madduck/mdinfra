@@ -1,0 +1,14 @@
+#!/bin/sh
+systemctl is-active --quiet fail2ban.service || exit 0
+
+# At boot systemd can report the service active before its socket is ready.
+for attempt in 1 2 3; do
+  /usr/bin/fail2ban-client ping >/dev/null 2>&1 && break
+  sleep 1
+done
+
+if [ "$1" = full ]; then
+  # A full flush deletes the Fail2Ban table. Restart the jails, not the daemon.
+  exec /usr/bin/fail2ban-client reload --restart
+fi
+exec /usr/bin/fail2ban-client reload

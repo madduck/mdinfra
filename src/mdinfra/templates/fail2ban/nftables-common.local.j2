@@ -1,0 +1,26 @@
+[Init]
+# Fail2Ban owns this table and can delete it when the last jail stops.
+table = {{ table_name }}-fail2ban
+chain = fail2ban
+table_family = inet
+chain_type = filter
+chain_hook = prerouting
+chain_priority = -50
+blocktype = counter drop
+comment = fail2ban::<name>
+
+[Definition]
+_nft_add_set = <nftables> add set <table_family> <table> <addr_set> \{ type <addr_type>\; flags timeout\; \}
+               <_nft_for_proto-<type>-iter>
+               <nftables> add rule <table_family> <table> <chain> %(rule_stat)s
+               <_nft_for_proto-<type>-done>
+
+actionban = <nftables> add element <table_family> <table> <addr_set> \{ <ip> timeout <bantime>s comment '"<comment>"' \}
+actionunban = <nftables> delete element <table_family> <table> <addr_set> \{ <ip> \}
+
+# A full firewall load can remove the set before the jail stops.
+actionflush = <nftables> list set <table_family> <table> <addr_set> >/dev/null 2>&1 || exit 0
+              <nftables> flush set <table_family> <table> <addr_set>
+actionstop = <nftables> list set <table_family> <table> <addr_set> >/dev/null 2>&1 || exit 0
+             %(_nft_del_set)s
+             <_nft_shutdown_table>

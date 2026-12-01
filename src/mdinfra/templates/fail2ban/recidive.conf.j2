@@ -1,0 +1,8 @@
+[recidive]
+enabled = true
+backend = systemd
+findtime = 3d
+maxretry = 3
+bantime = 30d
+banaction = nftables[type=allports]
+action = %(banaction)s

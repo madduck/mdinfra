@@ -843,6 +843,40 @@ registering firewall requirements. It does not manage a Syncthing service.
 
 The firewall provider renders these requests with its standard port template.
 
+### Fail2Ban
+
+`fail2ban.ensure()` installs and enables Fail2Ban on APT hosts that use systemd.
+The sudo rule requires sudo 1.9.10 or later. Pass open `Firewall` and `Sudoers`
+contexts:
+
+```python
+from mdinfra.contexts.firewall import Firewall
+from mdinfra.contexts.sudoers import Sudoers
+from mdinfra.deploys import fail2ban
+
+with Sudoers() as sudoers, Firewall() as firewall:
+    fail2ban.ensure(firewall=firewall, sudoers=sudoers)
+```
+
+A jail watches logs and blocks addresses that match its rules. The `sshd` jail
+blocks an address for one hour after five failures in an hour. The `recidive`
+jail blocks an address for 30 days after three bans in three days. Both jails
+read the systemd journal. The deployment writes their files in
+`/etc/fail2ban/jail.d`, the nftables action in `/etc/fail2ban/action.d`, and the
+journal logging configuration in `/etc/fail2ban/fail2ban.d`.
+
+Add trusted operators to the `f2badmin` group. From a terminal, run `f2b status`
+to list jails, `f2b get sshd banned` to list banned SSH addresses, or
+`f2b unban 102.0.2.10` to remove a ban. The `/etc/sudoers.d/01-fail2ban` rule
+allows status and ban queries and the removal of bans without a password. It
+does not grant other Fail2Ban commands.
+
+Fail2Ban blocks traffic to TCP ports in its own nftables table. The table name
+adds `-fail2ban` to the host firewall table name. After the host firewall
+reloads its own table, the callback reloads the running Fail2Ban daemon. If the
+firewall flushes all tables, the callback restarts the jails and leaves the
+daemon running. The jails then restore active bans from the Fail2Ban database.
+
 ### Docker
 
 `docker.ensure()` installs the `docker.io` and `docker-compose` packages. Pass
