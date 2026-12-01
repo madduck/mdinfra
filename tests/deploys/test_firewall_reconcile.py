@@ -1,6 +1,5 @@
 """Reconcile complete firewall requests even when file contents do not change."""
 
-from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
@@ -10,7 +9,6 @@ from pyinfra.api.deploy import add_deploy
 from pyinfra.api.operations import run_ops
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.connectors.util import CommandOutput, OutputLine
-from pyinfra.operations import server
 
 from mdinfra.contexts.firewall import Firewall
 from mdinfra.nftables import INCLUDE_DIR, POLICY_TOOL
@@ -33,13 +31,10 @@ def test_unchanged_files_only_publish_if_needed(
         uploaded[remote_filename] = filename.getvalue()
         return original(self, filename, remote_filename, **kwargs)
 
-    def restore(policy_loaded: Callable[[], bool]) -> None:
-        server.shell(commands="restore-integration", _if=policy_loaded)
-
     def deploy() -> None:
         with Firewall() as firewall:
             firewall.allow_port("web", port=443, protocol="tcp")
-            firewall.after_apply("restore", restore)
+            firewall.on_reload("web.service", callback="/bin/true")
 
     with patch.object(FakeConnector, "put_file", upload):
         first = _state()
@@ -57,7 +52,7 @@ def test_unchanged_files_only_publish_if_needed(
     assert "systemctl enable nftables.service" in commands
     assert "systemctl restart nftables.service" not in commands
     assert "systemctl daemon-reload" not in commands
-    assert "restore-integration" not in commands
+    assert "systemctl restart mdinfra-nftables-reload-web.service" not in commands
     info = [
         record.getMessage() for record in caplog.records if record.levelname == "INFO"
     ]
@@ -85,9 +80,9 @@ def test_batch_writes_only_a_changed_last_file(unit_drop_in: bool) -> None:
         with Firewall() as firewall:
             firewall.allow_port("web", port=443, protocol="tcp")
             firewall.register_service_drop_in(
-                "docker-nftables-sync.conf",
+                "example.conf",
                 template="docker/sync-wanted.conf.j2",
-                context={"full_flush": False},
+                context={"sync_unit": "example.service"},
             )
 
     with patch.object(FakeConnector, "put_file", upload):
@@ -95,7 +90,7 @@ def test_batch_writes_only_a_changed_last_file(unit_drop_in: bool) -> None:
         add_deploy(first, deploy)
         run_ops(first)
         path = (
-            "/etc/systemd/system/nftables.service.d/docker-nftables-sync.conf"
+            "/etc/systemd/system/nftables.service.d/example.conf"
             if unit_drop_in
             else "/etc/nftables/ruleset.nft"
         )

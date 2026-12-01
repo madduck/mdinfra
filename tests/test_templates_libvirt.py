@@ -243,114 +243,16 @@ def test_dispatcher_without_parts_directory(tmp_path: Path) -> None:
     assert "nothing to do" in result.stderr
 
 
-@pytest.mark.parametrize("enforce_entire_ruleset", [False, True])
-def test_restoration_runs_after_nftables_without_blocking_it(
-    enforce_entire_ruleset: bool,
-) -> None:
-    """Restore after nftables starts, restarts, or reloads, outside its start job."""
-    drop_in = template_env.get_template("libvirt/run-before-libvirtd.conf.j2").render()
-    unit = template_env.get_template(
-        "libvirt/libvirt-nftables-restore.service.j2"
-    ).render(
-        enforce_entire_ruleset=enforce_entire_ruleset,
-        restore_tool="/usr/local/libexec/mdinfra/libvirt/restore-nftables",
-    )
-    assert "Before=libvirtd.service" in drop_in
-    assert "Wants=libvirt-nftables-restore.service" in drop_in
-    assert "ExecStartPost" not in drop_in
-    assert "Requires=nftables.service" in unit
-    assert "After=nftables.service libvirtd.service virtnetworkd.service" in unit
-    assert "PartOf=nftables.service" in unit
-    assert "ReloadPropagatedFrom=nftables.service" in unit
-    assert "Type=oneshot" in unit
-    assert "RemainAfterExit=yes" in unit
-    assert "ExecStart=/usr/local/libexec/mdinfra/libvirt/restore-nftables" in unit
-    assert "ExecReload=/usr/local/libexec/mdinfra/libvirt/restore-nftables" in unit
-    # Restarting a required daemon must not stop the restoration service itself.
-    assert "Requires=libvirtd.service" not in unit
-    assert "systemctl reload libvirtd.service" not in unit
-    assert (
-        "ExecStartPre=/bin/systemctl restart libvirtd.service" in unit
-    ) is enforce_entire_ruleset
-    assert (
-        "ExecReload=/bin/systemctl restart libvirtd.service" in unit
-    ) is enforce_entire_ruleset
-    if enforce_entire_ruleset:
-        assert unit.index("ExecStartPre=") < unit.index("ExecStart=")
-        assert unit.index(
-            "ExecReload=/bin/systemctl restart libvirtd.service"
-        ) < unit.index("ExecReload=/usr/local/libexec/mdinfra/libvirt/restore-nftables")
-
-
-@pytest.mark.parametrize("event", ["start", "reload"])
-@pytest.mark.parametrize("enforce_entire_ruleset", [False, True])
-@pytest.mark.parametrize("daemon_exit", [0, 1])
-def test_recovery_commands_rebuild_tables_before_restoring_bridges(
-    tmp_path: Path, event: str, enforce_entire_ruleset: bool, daemon_exit: int
-) -> None:
-    """Execute recovery with a fake daemon that rebuilds tables only on restart."""
-    tables = tmp_path / "libvirt-tables"
-    calls = tmp_path / "calls"
-    if not enforce_entire_ruleset:
-        tables.touch()
-    daemon = tmp_path / "systemctl"
-    daemon.write_text(
-        "#!/bin/sh\n"
-        f'printf "%s\\n" "$*" >> {quote(str(calls))}\n'
-        '[ "$1" = restart ] && [ "$2" = libvirtd.service ] || exit 2\n'
-        f"[ {daemon_exit} -eq 0 ] || exit {daemon_exit}\n"
-        f": > {quote(str(tables))}\n",
-        encoding="utf-8",
-    )
-    daemon.chmod(0o755)
-    restore = tmp_path / "restore"
-    restore.write_text(
-        "#!/bin/sh\nset -e\n"
-        f"test -f {quote(str(tables))}\n"
-        f"printf '%s\\n' 'restore bridges' >> {quote(str(calls))}\n",
-        encoding="utf-8",
-    )
-    restore.chmod(0o755)
-    unit = template_env.get_template(
-        "libvirt/libvirt-nftables-restore.service.j2"
-    ).render(
-        enforce_entire_ruleset=enforce_entire_ruleset,
-        restore_tool=quote(str(restore)),
-    )
-    keys = {"ExecStartPre", "ExecStart"} if event == "start" else {"ExecReload"}
-    commands = [
-        line.partition("=")[2].replace("/bin/systemctl", quote(str(daemon)))
-        for line in unit.splitlines()
-        if line.partition("=")[0] in keys
-    ]
-    # Execute only temporary commands, with systemd's stop-on-first-error order.
-    result = subprocess.run(  # nosec B603, B607
-        ["sh", "-ec", "\n".join(commands)],
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if enforce_entire_ruleset and daemon_exit:
-        assert result.returncode == daemon_exit
-        assert not tables.exists()
-        assert calls.read_text(encoding="utf-8") == "restart libvirtd.service\n"
-    else:
-        assert result.returncode == 0, result.stderr
-        assert tables.exists()
-        assert calls.read_text(encoding="utf-8").splitlines() == [
-            *(["restart libvirtd.service"] if enforce_entire_ruleset else []),
-            "restore bridges",
-        ]
-
-
 @pytest.mark.parametrize("networks", [[], ["a network", r"back\slash"]])
+@pytest.mark.parametrize("scope", ["managed", "full"])
 def test_restoration_replays_active_networks(
-    tmp_path: Path, networks: list[str]
+    tmp_path: Path, networks: list[str], scope: str
 ) -> None:
-    """Use live network XML and replay only the firewall helper, not all hooks."""
-    result, calls = _run_restore(tmp_path, networks)
+    """Restart first after a full flush, then replay only the firewall hook."""
+    result, calls = _run_restore(tmp_path, networks, scope=scope)
     assert result.returncode == 0, result.stderr
     assert calls.splitlines() == [
+        *(["restart libvirtd.service"] if scope == "full" else []),
         "virsh <--connect> <network:///system> <--readonly> <net-list> <--name>",
         *(
             line
@@ -374,12 +276,27 @@ def test_restoration_reports_failures(tmp_path: Path, failure: str) -> None:
         assert "hook" not in calls
 
 
+def test_failed_daemon_restart_stops_restoration(tmp_path: Path) -> None:
+    """Leave bridge restoration alone if the daemon cannot rebuild its rules."""
+    result, calls = _run_restore(tmp_path, ["a network"], "restart", scope="full")
+    assert result.returncode == 1
+    assert calls == "restart libvirtd.service\n"
+
+
 def _run_restore(
-    tmp_path: Path, networks: list[str], failure: str = ""
+    tmp_path: Path, networks: list[str], failure: str = "", *, scope: str = "managed"
 ) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Run restoration with fake virsh and a recording firewall helper."""
+    """Run restoration with fake systemctl, virsh and a firewall helper."""
     calls = tmp_path / "calls"
     calls.write_text("", encoding="utf-8")
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> {quote(str(calls))}\n'
+        f"exit {int(failure == 'restart')}\n",
+        encoding="utf-8",
+    )
+    systemctl.chmod(0o755)
     virsh = tmp_path / "virsh"
     network_lines = "".join(f"{name}\n" for name in networks) + "\n"
     virsh.write_text(
@@ -414,7 +331,7 @@ def _run_restore(
     )
     # Run only the trusted script and fake commands in the temporary directory.
     result = subprocess.run(  # nosec B603, B607
-        ["sh", str(restore)],
+        ["sh", str(restore), scope],
         text=True,
         capture_output=True,
         check=False,

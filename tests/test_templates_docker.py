@@ -7,7 +7,6 @@ from shlex import quote
 
 import pytest
 
-from mdinfra.nftables import NftablesConfig, bootstrap_files
 from tests import template_env
 
 _FLUSH = "flush set inet host_filter docker-ifaces"
@@ -32,43 +31,54 @@ def test_docker_rules_only_delegate_bridge_traffic() -> None:
     )
 
 
-@pytest.mark.parametrize("load_status", [0, 27])
-def test_nftables_reload_queues_docker_recovery_after_success(
-    tmp_path: Path, load_status: int
+@pytest.mark.parametrize(
+    ("scope", "inactive", "restart_status", "expected"),
+    [
+        ("managed", False, 0, ["reload-or-restart docker-nftables-sync.service"]),
+        (
+            "full",
+            False,
+            0,
+            ["try-restart docker.service", "start docker-nftables-sync.service"],
+        ),
+        ("full", False, 27, ["try-restart docker.service"]),
+        ("full", True, 0, []),
+    ],
+)
+def test_docker_recovers_rules_before_syncing_bridges(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scope: str,
+    inactive: bool,
+    restart_status: int,
+    expected: list[str],
 ) -> None:
-    """A failed nftables load does not queue a daemon restart."""
-    _, policy, unit = bootstrap_files(NftablesConfig())
-    nftables = template_env.get_template(unit.template).render(**unit.context)
-    drop_in = template_env.get_template("docker/sync-wanted.conf.j2").render(
-        full_flush=True
+    """Restart only active Docker daemons and only after a full flush."""
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$*" >> calls\n'
+        'case "$1" in\n'
+        f"  --quiet) exit {int(inactive)} ;;\n"
+        f"  try-restart) exit {restart_status} ;;\n"
+        "esac\n",
+        encoding="utf-8",
     )
-    for name, body in (
-        ("policy", f"printf 'policy %s\\n' \"$*\" >> calls\nexit {load_status}\n"),
-        ("systemctl", "printf 'systemctl %s\\n' \"$*\" >> calls\n"),
-    ):
-        path = tmp_path / name
-        path.write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
-        path.chmod(0o755)
-
-    # systemd runs successive ExecReload commands only while they succeed.
-    commands = [
-        line.removeprefix("ExecReload=")
-        .replace(policy.path, "./policy")
-        .replace("/bin/systemctl", "./systemctl")
-        for line in (nftables + drop_in).splitlines()
-        if line.startswith("ExecReload=")
+    systemctl.chmod(0o755)
+    restore = tmp_path / "restore"
+    restore.write_text(
+        template_env.get_template("docker/restore-nftables.sh.j2").render(
+            sync_unit="docker-nftables-sync.service"
+        ),
+        encoding="utf-8",
+    )
+    restore.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    assert _run(restore, scope).returncode == restart_status
+    assert (tmp_path / "calls").read_text(encoding="utf-8").splitlines() == [
+        "--quiet is-active docker.service",
+        *expected,
     ]
-    reload = tmp_path / "reload"
-    reload.write_text("#!/bin/sh\nset -e\n" + "\n".join(commands), encoding="utf-8")
-    reload.chmod(0o755)
-
-    assert _run(reload).returncode == load_status
-    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    assert calls == ["policy reload"] + (
-        ["systemctl --no-block reload-or-restart docker-nftables-recover.service"]
-        if load_status == 0
-        else []
-    )
 
 
 @pytest.fixture

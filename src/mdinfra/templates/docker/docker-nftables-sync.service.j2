@@ -1,10 +1,7 @@
 [Unit]
 Description=Keep Docker bridge interfaces in the host firewall
 After=docker.service nftables.service
-PartOf=docker.service nftables.service
-{% if not full_flush %}
-ReloadPropagatedFrom=nftables.service
-{% endif %}
+PartOf=docker.service
 
 [Service]
 Type=notify

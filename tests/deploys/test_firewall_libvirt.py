@@ -18,6 +18,7 @@ from mdinfra.deploys import libvirt
 from mdinfra.nftables import POLICY_TOOL
 
 _RESTORE = "/usr/local/libexec/mdinfra/libvirt/restore-nftables"
+_RESTORE_UNIT = "mdinfra-nftables-reload-libvirtd.service"
 RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
 
 
@@ -61,29 +62,22 @@ def test_deploy_installs_integration_and_restores_after_final_apply(
         "TABLE=firewall\n"
         in uploaded["/etc/libvirt/hooks/network.d/integration-with-nft"]
     )
-    unit = uploaded["/etc/systemd/system/libvirt-nftables-restore.service"]
-    assert "ReloadPropagatedFrom=nftables.service" in unit
-    assert f"ExecStart={_RESTORE}" in unit
-    assert f"ExecReload={_RESTORE}" in unit
-    assert ("restart libvirtd.service" in unit) is enforce_entire_ruleset
-    assert "reload libvirtd.service" not in unit
+    unit = uploaded[f"/etc/systemd/system/{_RESTORE_UNIT}"]
+    scope = "full" if enforce_entire_ruleset else "managed"
+    assert f"ExecStart={_RESTORE} {scope}\n" in unit
+    assert "After=nftables.service libvirtd.service\n" in unit
     assert "Requires=libvirtd.service" not in unit
-    # The firewall unit stays independent of the installed integrations.
-    assert "libvirt" not in uploaded["/etc/systemd/system/nftables.service"]
+    nftables = uploaded["/etc/systemd/system/nftables.service"]
+    assert "Before=libvirtd.service\n" in nftables
+    assert f"ExecReload={POLICY_TOOL} reload {_RESTORE_UNIT}\n" in nftables
     commands = cast(FakeConnector, host.connector).executed_commands
     final = next(i for i, cmd in enumerate(commands) if f"{POLICY_TOOL} publish" == cmd)
-    restore = next(
-        i
-        for i, cmd in enumerate(commands)
-        if "systemctl start libvirt-nftables-restore.service" in cmd
-    )
-    assert final < restore
-    assert commands.count("systemctl daemon-reload") == 2
+    assert final < commands.index(f"systemctl restart {_RESTORE_UNIT}")
+    assert commands.count("systemctl daemon-reload") == 1
     for path, mode in (
         ("/etc/libvirt/hooks/network.d/integration-with-nft", "755"),
         (_RESTORE, "755"),
-        ("/etc/systemd/system/libvirt-nftables-restore.service", "644"),
-        ("/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf", "644"),
+        (f"/etc/systemd/system/{_RESTORE_UNIT}", "644"),
     ):
         assert f"chmod {mode} {path}" in commands
 
@@ -129,6 +123,4 @@ def test_ignored_service_error_does_not_restore_bridges(
         add_deploy(state, deploy)
         run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
-    assert not any(
-        "systemctl start libvirt-nftables-restore" in cmd for cmd in commands
-    )
+    assert f"systemctl restart {_RESTORE_UNIT}" not in commands

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+# Do not activate Docker just to rebuild its firewall state.
+systemctl --quiet is-active docker.service || exit 0
+if [ "$1" = full ]; then
+    systemctl try-restart docker.service
+    # The watcher does its first scan when it starts with Docker.
+    exec systemctl start {{ sync_unit }}
+fi
+exec systemctl reload-or-restart {{ sync_unit }}

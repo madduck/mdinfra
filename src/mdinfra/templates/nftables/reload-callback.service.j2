@@ -1,0 +1,8 @@
+[Unit]
+Description=Restore {{ service }} firewall state after a policy load
+Requisite={{ firewall_service }}
+After={{ firewall_service }} {{ service }}
+
+[Service]
+Type=oneshot
+ExecStart={{ callback }} {{ scope }}

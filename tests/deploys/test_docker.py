@@ -16,7 +16,8 @@ from mdinfra.nftables import POLICY_TOOL
 _SYNC = "/usr/local/libexec/mdinfra/docker/sync-nftables"
 RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
 _SYNC_UNIT = "docker-nftables-sync.service"
-_RECOVER_UNIT = "docker-nftables-recover.service"
+_RESTORE = "/usr/local/libexec/mdinfra/docker/restore-nftables"
+_RECOVER_UNIT = "mdinfra-nftables-reload-docker.service"
 
 
 def test_installs_packages_without_firewall(state: State, host: Host) -> None:
@@ -71,49 +72,29 @@ def test_firewall_integration(
     assert "docker-ifaces" not in uploaded["/etc/nftables/baseline.nft"]
     assert "table=host_filter\n" in uploaded[_SYNC]
     assert "exec 9>/run/mdinfra/docker/nftables.lock\n" in uploaded[_SYNC]
-    for service in ("docker.service", "nftables.service"):
-        path = f"/etc/systemd/system/{service}.d/docker-nftables-sync.conf"
-        assert f"Wants={_SYNC_UNIT}" in uploaded[path]
-    unit = uploaded[f"/etc/systemd/system/{_SYNC_UNIT}"]
-    assert "After=docker.service nftables.service" in unit
-    assert "PartOf=docker.service nftables.service" in unit
-    propagates_reload = "ReloadPropagatedFrom=nftables.service"
-    assert (propagates_reload in unit) is not full_flush
-    assert "RuntimeDirectory=mdinfra/docker" in unit
-    assert f"ExecStart={_SYNC} watch" in unit
-    assert f"ExecReload={_SYNC}" in unit
-    nft_drop_in = uploaded[
-        "/etc/systemd/system/nftables.service.d/docker-nftables-sync.conf"
-    ]
-    assert (f"Wants={_RECOVER_UNIT}" in nft_drop_in) is full_flush
-    assert ("Before=docker.service" in nft_drop_in) is full_flush
-    queue_recovery = (
-        f"ExecReload=/bin/systemctl --no-block reload-or-restart {_RECOVER_UNIT}"
-    )
-    assert (queue_recovery in nft_drop_in) is full_flush
     docker_drop_in = uploaded[
         "/etc/systemd/system/docker.service.d/docker-nftables-sync.conf"
     ]
-    assert _RECOVER_UNIT not in docker_drop_in
+    assert f"Wants={_SYNC_UNIT}\n" in docker_drop_in
+    unit = uploaded[f"/etc/systemd/system/{_SYNC_UNIT}"]
+    assert "After=docker.service nftables.service\n" in unit
+    assert "PartOf=docker.service\n" in unit
+    assert "ReloadPropagatedFrom" not in unit
+    assert "RuntimeDirectory=mdinfra/docker" in unit
+    assert f"ExecStart={_SYNC} watch" in unit
+    assert f"ExecReload={_SYNC}" in unit
     recovery = uploaded[f"/etc/systemd/system/{_RECOVER_UNIT}"]
-    assert ("PartOf=nftables.service" in recovery) is full_flush
-    assert "Requisite=nftables.service\n" in recovery
-    assert "After=nftables.service\n" in recovery
-    assert "ExecStart=/bin/systemctl try-restart docker.service\n" in recovery
-    assert "ExecReload=/bin/systemctl try-restart docker.service\n" in recovery
-    assert "docker" not in uploaded["/etc/systemd/system/nftables.service"]
+    scope = "full" if full_flush else "managed"
+    assert f"ExecStart={_RESTORE} {scope}\n" in recovery
+    nftables = uploaded["/etc/systemd/system/nftables.service"]
+    assert "Before=docker.service\n" in nftables
+    assert f"ExecReload={POLICY_TOOL} reload {_RECOVER_UNIT}\n" in nftables
     commands = cast(FakeConnector, host.connector).executed_commands
     assert f"chmod 755 {_SYNC}" in commands
     assert commands.count("systemctl daemon-reload") == 2
     assert not any("systemctl restart docker.service" in cmd for cmd in commands)
     publication = commands.index(f"{POLICY_TOOL} publish")
-    selected = _RECOVER_UNIT if full_flush else _SYNC_UNIT
-    starts = [
-        (i, cmd)
-        for i, cmd in enumerate(commands)
-        if cmd in {f"systemctl start {_SYNC_UNIT}", f"systemctl start {_RECOVER_UNIT}"}
-    ]
-    assert [cmd for _, cmd in starts] == (
-        [f"systemctl start {selected}"] if policy_applied else []
-    )
-    assert all(i > publication for i, _ in starts)
+    restore = f"systemctl restart {_RECOVER_UNIT}"
+    assert commands.count(restore) == int(policy_applied)
+    if policy_applied:
+        assert commands.index(restore) > publication

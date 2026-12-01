@@ -14,8 +14,10 @@ from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
 from mdinfra.contexts.firewall import Firewall
-from mdinfra.deploys import libvirt, mosh, syncthing
+from mdinfra.deploys import docker, libvirt, mosh, syncthing
 from mdinfra.nftables import POLICY_TOOL
+
+from .nftables_support import executed_commands, fake_state
 
 
 @pytest.mark.parametrize("explicit_none", [False, True])
@@ -39,7 +41,7 @@ def test_deploys_without_firewall(
     with (
         patch.object(Firewall, "register_fragment") as register_fragment,
         patch.object(Firewall, "allow_port") as allow_port,
-        patch.object(Firewall, "after_apply") as after_apply,
+        patch.object(Firewall, "on_reload") as on_reload,
     ):
         add_deploy(
             state, deployment, **kwargs, **({"firewall": None} if explicit_none else {})
@@ -48,7 +50,7 @@ def test_deploys_without_firewall(
 
     register_fragment.assert_not_called()
     allow_port.assert_not_called()
-    after_apply.assert_not_called()
+    on_reload.assert_not_called()
     commands = cast(FakeConnector, host.connector).executed_commands
     assert any(f" install {package}" in command for command in commands)
     assert not any(
@@ -66,6 +68,29 @@ def test_deploys_without_firewall(
         assert any("libvirt-hook.sh" in command for command in commands)
         assert any("libvirt-guests.local" in command for command in commands)
     assert state.results[host].error_ops == 0
+
+
+def test_removes_retired_reload_units_before_applying_policy() -> None:
+    """Stop the old systemd hooks from recovering the same services twice."""
+    retired = (
+        "/etc/systemd/system/docker-nftables-recover.service",
+        "/etc/systemd/system/libvirt-nftables-restore.service",
+        "/etc/systemd/system/nftables.service.d/docker-nftables-sync.conf",
+        "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
+    )
+    state = fake_state(contents=dict.fromkeys(retired, "# Managed by mdinfra\n"))
+
+    def deploy() -> None:
+        with Firewall() as firewall:
+            docker.ensure(firewall=firewall)
+            libvirt.ensure_daemon(libvirt={}, firewall=firewall)
+
+    add_deploy(state, deploy)
+    run_ops(state)
+    commands = executed_commands(state)
+    load_units = len(commands) - 1 - commands[::-1].index("systemctl daemon-reload")
+    assert all(commands.index(f"rm -f {path}") < load_units for path in retired)
+    assert load_units < commands.index(f"{POLICY_TOOL} publish")
 
 
 @pytest.mark.parametrize("tracking", [False, True])

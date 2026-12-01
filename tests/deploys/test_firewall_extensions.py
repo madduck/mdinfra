@@ -1,6 +1,5 @@
-"""Generic firewall fragments and operations after successful application."""
+"""Generic firewall fragments and callbacks after successful application."""
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
@@ -19,6 +18,9 @@ from mdinfra.contexts.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
 
 RESPONSES = {"fake_responses": {f"{POLICY_TOOL} publish": "policy-applied"}}
+_CALLBACK = "/usr/local/libexec/mdinfra/extension/restore"
+_RESTORE_UNIT = "mdinfra-nftables-reload-extension.service"
+_SECOND_UNIT = "mdinfra-nftables-reload-other.service"
 
 
 @pytest.fixture
@@ -49,11 +51,9 @@ def test_renders_fragments_once_and_runs_callbacks_after_application(
         uploaded[remote_filename] = filename.getvalue()
         return original(self, filename, remote_filename, **kwargs)
 
-    def restore(policy_loaded: Callable[[], bool]) -> None:
-        server.shell(commands="restore-extension-state", _if=policy_loaded)
-
     def deploy() -> None:
         with Firewall({"table_name": "custom"}) as firewall:
+            firewall.on_reload("other.service", callback=_CALLBACK)
             assert firewall.template_context == {
                 "table_name": "custom",
                 "input_chain_name": "input_new",
@@ -65,7 +65,7 @@ def test_renders_fragments_once_and_runs_callbacks_after_application(
                     context={"port": 9000},
                     priority=30,
                 )
-                firewall.after_apply("extension/restore", restore)
+                firewall.on_reload("extension.service", callback=_CALLBACK)
             server.shell(commands="configure-extension")
 
     with patch.object(FakeConnector, "put_file", upload):
@@ -78,8 +78,18 @@ def test_renders_fragments_once_and_runs_callbacks_after_application(
     commands = cast(FakeConnector, host.connector).executed_commands
     final = commands.index(f"{POLICY_TOOL} publish")
     assert commands.index("configure-extension") < final
-    assert commands.index("restore-extension-state") > final
-    assert commands.count("restore-extension-state") == 1
+    restore = f"systemctl restart {_RESTORE_UNIT} {_SECOND_UNIT}"
+    assert commands.index(restore) > final
+    assert commands.count(restore) == 1
+    unit = uploaded["/etc/systemd/system/nftables.service"]
+    assert "Before=extension.service other.service\n" in unit
+    for action in ("start", "reload"):
+        assert f"{POLICY_TOOL} {action} {_RESTORE_UNIT} {_SECOND_UNIT}\n" in unit
+    recovery = uploaded[f"/etc/systemd/system/{_RESTORE_UNIT}"]
+    assert "After=nftables.service extension.service\n" in recovery
+    assert "Requisite=nftables.service\n" in recovery
+    assert "Type=oneshot\n" in recovery
+    assert f"ExecStart={_CALLBACK} managed\n" in recovery
     assert state.results[host].error_ops == 0
 
 
@@ -89,16 +99,10 @@ def test_extension_conflicts_and_lifecycle(
     """Reject late registrations, conflicting names, and duplicate callbacks."""
     firewall = Firewall()
 
-    def restore(policy_loaded: Callable[[], bool]) -> None:
-        server.shell(commands="restore-extension", _if=policy_loaded)
-
-    def other_restore(policy_loaded: Callable[[], bool]) -> None:
-        server.shell(commands="other-restore-extension", _if=policy_loaded)
-
     with pytest.raises(RuntimeError, match="closed"):
         firewall.register_fragment("early", template=extension_template)
     with pytest.raises(RuntimeError, match="closed"):
-        firewall.after_apply("early", restore)
+        firewall.on_reload("early.service", callback=_CALLBACK)
     with pytest.raises(RuntimeError, match="closed"):
         firewall.register_service_drop_in(
             "early.conf", template="unused.j2", context={}
@@ -130,9 +134,13 @@ def test_extension_conflicts_and_lifecycle(
                 )
             with pytest.raises(ValueError, match="conflicting"):
                 firewall.allow_port("extension/access", port=9000, protocol="udp")
-            firewall.after_apply("extension/restore", restore)
+            firewall.on_reload("extension.service", callback=_CALLBACK)
             with pytest.raises(ValueError, match="conflicting"):
-                firewall.after_apply("extension/restore", other_restore)
+                firewall.on_reload("extension.service", callback=f"{_CALLBACK}-other")
+            with pytest.raises(ValueError, match="service"):
+                firewall.on_reload("*.service", callback=_CALLBACK)
+            with pytest.raises(ValueError, match="path"):
+                firewall.on_reload("other.service", callback="relative/path")
             for filename in ("../extension.conf", "extension.txt"):
                 with pytest.raises(ValueError, match="filename"):
                     firewall.register_service_drop_in(
@@ -142,16 +150,16 @@ def test_extension_conflicts_and_lifecycle(
                 firewall.register_service_drop_in(
                     "extension.conf",
                     template="docker/sync-wanted.conf.j2",
-                    context={"full_flush": False},
+                    context={"sync_unit": "example.service"},
                 )
             with pytest.raises(ValueError, match="conflicting"):
                 firewall.register_service_drop_in(
                     "extension.conf",
                     template="docker/sync-wanted.conf.j2",
-                    context={"full_flush": True},
+                    context={"sync_unit": "another.service"},
                 )
         with pytest.raises(RuntimeError, match="closed"):
-            firewall.after_apply("late", restore)
+            firewall.on_reload("late.service", callback=_CALLBACK)
 
     add_deploy(state, deploy)
 
@@ -201,12 +209,9 @@ def test_callbacks_require_a_successful_load(
                 return True, CommandOutput([])
         return success, output
 
-    def restore(policy_loaded: Callable[[], bool]) -> None:
-        server.shell(commands="restore-extension-state", _if=policy_loaded)
-
     def deploy() -> None:
         with Firewall() as firewall:
-            firewall.after_apply("extension/restore", restore)
+            firewall.on_reload("extension.service", callback=_CALLBACK)
             if outcome == "ignored":
                 server.shell(commands="failed-service", _ignore_errors=True)
 
@@ -218,6 +223,6 @@ def test_callbacks_require_a_successful_load(
         else:
             run_ops(state)
     assert (
-        "restore-extension-state"
+        f"systemctl restart {_RESTORE_UNIT}"
         not in cast(FakeConnector, host.connector).executed_commands
     )

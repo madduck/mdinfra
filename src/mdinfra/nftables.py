@@ -328,8 +328,17 @@ SERVICE_FILE = f"/etc/systemd/system/{SERVICE_NAME}"
 
 def bootstrap_files(
     config: NftablesConfig,
+    *,
+    services: tuple[str, ...] = (),
+    reload_units: tuple[str, ...] = (),
 ) -> tuple[ManagedFile, ManagedFile, ManagedFile]:
-    """Return the baseline, activation helper and unit for the firewall context."""
+    """Return the baseline, activation helper and unit for the firewall context.
+
+    Args:
+        config: Configuration for the host.
+        services: Daemons to order after the firewall at startup.
+        reload_units: Units to run after a successful systemd policy load.
+    """
     return (
         policy_file(
             f"{NFTABLES_DIR}/baseline.nft",
@@ -358,6 +367,8 @@ def bootstrap_files(
                 "state_dir": STATE_DIR,
                 "runtime_directory": _RUNTIME.relative_to("/run"),
                 "policy_tool": POLICY_TOOL,
+                "services": services,
+                "reload_units": reload_units,
             },
             mode="0644",
             user="root",

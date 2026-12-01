@@ -36,6 +36,26 @@ function in `src/mdinfra/deploys/<module>.py`. Use `@deploy(name="<name>")` to
 name the Pyinfra deploy. For example, `sudo.ensure(name="sudo")` means
 `@deploy(name="sudo")` on `ensure` in `src/mdinfra/deploys/sudo.py`.
 
+## nftables integration
+
+If a service needs host firewall rules, register them in its deploy with
+`Firewall.allow_port()` or `Firewall.register_fragment()`. Use
+`firewall.template_context` for the table and chain names in runtime helpers.
+
+If a policy load clears service state, install a root-owned recovery executable
+under the service’s mdinfra libexec directory. Register it once with
+`firewall.on_reload("example.service", callback="/absolute/path")`. The firewall
+context owns the systemd units and runs the same callback on deploy and after
+successful systemd policy loads. Do not write a separate nftables drop-in or
+propagate systemd reloads to service units.
+
+The callback receives `managed` or `full` as its first argument. Restore
+membership in the host firewall’s sets in either mode. If `full` deletes the
+service’s own rules, rebuild them before restoring membership. Restart the
+daemon only if it needs a restart to rebuild its rules. The baseline omits
+service sets, so tolerate their absence. Keep any hooks that track service
+events separate from the reload registration.
+
 ## Paths on target hosts
 
 Put configuration in service-specific locations under `/etc`. For other files

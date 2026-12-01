@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -17,7 +16,6 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 from pyinfra.context import ctx_host
-from pyinfra.operations import server
 
 from mdinfra.contexts.firewall import Firewall
 from mdinfra.nftables import POLICY_TOOL
@@ -113,14 +111,11 @@ def test_failed_batch_stops_writes_and_leaves_firewall_alone(
         failed = failure == "permissions" and str(command) == f"chmod 660 {broken}"
         return (False if failed else success), output
 
-    def restore(policy_loaded: Callable[[], bool]) -> None:
-        server.shell(commands="restore-after-batch", _if=policy_loaded)
-
     def deploy() -> None:
         with Firewall() as firewall:
             firewall.allow_port("broken", port=443, protocol="tcp")
             firewall.allow_port("later", port=8443, protocol="tcp")
-            firewall.after_apply("restore", restore)
+            firewall.on_reload("test.service", callback="/bin/true")
 
     with (
         patch.object(FakeConnector, "put_file", upload),
@@ -135,7 +130,7 @@ def test_failed_batch_stops_writes_and_leaves_firewall_alone(
     assert "/etc/nftables/ruleset.nft" not in uploads
     commands = cast(FakeConnector, host.connector).executed_commands
     assert state.results[host].error_ops == 1
-    assert "restore-after-batch" not in commands
+    assert "systemctl restart mdinfra-nftables-reload-test.service" not in commands
     assert f"{POLICY_TOOL} publish" not in commands
     assert "systemctl start nftables.service" not in commands
     assert "systemctl restart nftables.service" not in commands

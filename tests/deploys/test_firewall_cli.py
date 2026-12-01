@@ -23,6 +23,11 @@ def test_cli_orders_heterogeneous_hosts(
         '                      "@fake/three", "@fake/four")]\n',
         encoding="utf-8",
     )
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    (templates / "example.conf.j2").write_text(
+        "[Unit]\nDescription=Test firewall\n", encoding="utf-8"
+    )
     deploy = tmp_path / "deploy.py"
     body = (
         f"with Firewall({{'enforce_entire_ruleset': {enforce_entire_ruleset}}})"
@@ -32,6 +37,8 @@ def test_cli_orders_heterogeneous_hosts(
         "    else:\n"
         "        mosh.ensure(firewall=firewall)\n"
         "        libvirt.ensure_daemon({}, firewall=firewall)\n"
+        '        firewall.register_service_drop_in("example.conf", '
+        'template="example.conf.j2", context={})\n'
         '        if host.name.endswith("four"):\n'
         "            docker.ensure(firewall=firewall)\n"
         'server.shell(name="Run after the context", commands="true")\n'
@@ -68,9 +75,7 @@ def test_cli_orders_heterogeneous_hosts(
     outer = "configure_host | " if nested else ""
     prefix = f"{outer}nftables | "
     apply = f"{prefix}Validate, apply, and select the complete firewall"
-    restore = (
-        f"{prefix}Restore the libvirt firewall integration after policy application"
-    )
+    restore = f"{prefix}Run firewall reload callbacks"
     write = f"{prefix}Write the complete firewall configuration"
     assert "/etc/mdinfra" not in output
     assert "/etc/nftables/mdinfra" not in output
@@ -90,6 +95,7 @@ def test_cli_orders_heterogeneous_hosts(
     for filename, hosts in (
         ("50-syncthing_sync.nft", {"one", "three"}),
         ("50-syncthing_discovery.nft", {"one", "three"}),
+        ("20-docker.nft", {"four"}),
         ("20-libvirt.nft", {"two", "four"}),
         ("21-mosh.nft", {"two", "four"}),
     ):
@@ -101,14 +107,15 @@ def test_cli_orders_heterogeneous_hosts(
         output,
     )
     assert directory_operations == [create_dir, create_dir]
-    for filename, hosts in (
-        ("run-before-libvirtd.conf", {"two", "four"}),
-        ("docker-nftables-sync.conf", {"four"}),
+    for path, hosts in (
+        (f"{drop_in_dir}/example.conf", {"two", "four"}),
+        (
+            "/etc/systemd/system/mdinfra-nftables-reload-libvirtd.service",
+            {"two", "four"},
+        ),
+        ("/etc/systemd/system/mdinfra-nftables-reload-docker.service", {"four"}),
     ):
-        created = re.findall(
-            rf"\[@fake/(\w+)\] +Will create {re.escape(drop_in_dir)}/{filename}",
-            output,
-        )
+        created = re.findall(rf"\[@fake/(\w+)\] +Will create {re.escape(path)}", output)
         assert set(created) == hosts
     if not dry:
         operations = re.findall(r"--> Starting operation: ([^\n]*)", output)
@@ -121,8 +128,8 @@ def test_cli_orders_heterogeneous_hosts(
         assert (
             names.index(f"{outer}mosh | Install mosh")
             < names.index(create_dir)
-            < names.index(f"{prefix}Write the firewall unit and drop-ins")
-            < names.index(f"{prefix}Load the firewall unit")
+            < names.index(f"{prefix}Write the firewall units and drop-ins")
+            < names.index(f"{prefix}Load the firewall units")
             < names.index(write)
             < names.index(apply)
             < names.index(f"{prefix}Ensure the firewall service is running")

@@ -2,6 +2,11 @@
 # Query libvirt only after nftables finishes, outside libvirt's hook dispatcher.
 set -eu
 
+# Reloading the daemon keeps its cached chains, even after nftables deletes them.
+if [ "$1" = full ]; then
+    systemctl restart libvirtd.service
+fi
+
 NETWORKS=$(virsh --connect network:///system --readonly net-list --name)
 while IFS= read -r NETWORK; do
   [ -n "$NETWORK" ] || continue

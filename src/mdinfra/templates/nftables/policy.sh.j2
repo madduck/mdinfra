@@ -9,6 +9,8 @@ runtime={{ runtime_dir }}
 nft=/usr/sbin/nft
 current=$state/current
 active=$runtime/active.nft
+action=$1
+shift
 
 exec 9>>"$state/lock"
 flock -x 9
@@ -27,7 +29,7 @@ prune() {
         fi
     done
 }
-if [ "$1" != check-current ]; then
+if [ "$action" != check-current ]; then
     trap prune EXIT
 fi
 
@@ -57,7 +59,14 @@ load() {
     fi
 }
 
-case "$1" in
+queue_callbacks() {
+    if [ "$#" -gt 0 ]; then
+        # Wait for nftables ordering in systemd, not inside the firewall job.
+        systemctl --no-block restart "$@"
+    fi
+}
+
+case "$action" in
     check-current)
         # If this check fails, publish validates a new copy and reports any errors.
         if is_active &&
@@ -72,7 +81,7 @@ case "$1" in
     publish|reload)
         stage
         # An explicit reload must also repair changes to the live rules.
-        if [ "$1" = publish ] && is_active &&
+        if [ "$action" = publish ] && is_active &&
             diff -qr -- "$current" "$candidate" >/dev/null; then
             exit 0
         fi
@@ -80,10 +89,16 @@ case "$1" in
         replace_link "$candidate" "$current"
         replace_link "$candidate/ruleset.nft" "$active"
         printf '%s\n' policy-applied
+        if [ "$action" = reload ]; then
+            queue_callbacks "$@"
+        fi
         ;;
     start)
-        # The deploy starts the unit after applying the accepted snapshot itself.
-        is_active || load
+        # Pyinfra already runs recovery if it published the active snapshot.
+        if ! is_active; then
+            load
+            queue_callbacks "$@"
+        fi
         ;;
     load) load ;;
     *) exit 2 ;;

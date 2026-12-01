@@ -564,34 +564,34 @@ when rendering helper scripts that need the same table and chain names.
 Fragments can extend the scaffold's `input_pre`, `input_new`, `forward_pre`,
 `forward_new`, `output_pre`, and `output_new` chains. The `_pre` chains run
 before connection-state handling. The `_new` chains handle new connections.
-Deployments own their templates, helper scripts, and service units. The firewall
-collects their fragments without knowing which services use them. The read-only
-`firewall.enforce_entire_ruleset` property tells deployments whether policy
-application flushes tables owned by other tools.
+Deployments own their rule templates and runtime helpers. The firewall context
+owns the systemd units that run after policy loads.
 
-Use `firewall.after_apply("application/restore", restore)` to register a
-callback that schedules Pyinfra operations after the complete policy applies.
-The firewall calls `restore(policy_loaded)` while it builds the plan. Pass the
-`policy_loaded` function as `_if` to each operation in the callback. Pyinfra
-calls it at run time and skips the operation if the policy did not load. Pyinfra
-lists these operations under `nftables`.
+A reload callback is an executable that restores a service’s firewall state.
+Install it as a root-owned executable. Pass its absolute path and the daemon’s
+systemd service name to `firewall.on_reload()`:
 
 ```python
-from collections.abc import Callable
-
-from pyinfra.operations import server
-
-
-def restore(policy_loaded: Callable[[], bool]) -> None:
-    server.shell(
-        name="Restore application state",
-        commands="restore-application-state",
-        _if=policy_loaded,
-    )
+firewall.on_reload(
+    "application.service",
+    callback="/usr/local/libexec/mdinfra/application/restore-nftables",
+)
 ```
 
-Repeating the same name and callback has no effect. A different callback under
-the same name fails.
+Register one callback per service. Repeating an identical registration has no
+effect. A different callback for the same service fails. The callback receives
+`full` if the firewall configuration flushes the entire ruleset, or `managed` if
+it replaces only the managed table. Restore interface sets in either mode. If
+the service needs to rebuild deleted rules, do so before restoring the sets. The
+baseline omits service sets, so tolerate their absence.
+
+Each callback runs in a separate systemd unit, for example
+`mdinfra-nftables-reload-application.service`. It runs after the firewall and
+any pending start of the daemon. Pyinfra waits for the callbacks after it loads
+the policy. Systemd queues the callbacks after a successful firewall start or
+reload. In that case, the firewall command can return before the callbacks
+finish. If a callback fails, read its systemd journal and restart its unit to
+retry it. A failed or skipped policy load does not run callbacks.
 
 The context owns every `*.nft` file in `/etc/nftables/include.d`. It uses `sudo`
 to list the directory and remove files that the complete plan does not use. Put
@@ -654,7 +654,8 @@ place.
 
 To restore the last accepted snapshot without applying edits on disk, run
 `sudo systemctl restart nftables.service`. On restart or reboot, the service
-loads the accepted snapshot, or the baseline if none exists.
+loads the accepted snapshot, or the baseline if none exists. Use the systemd
+commands to run registered callbacks. A direct load with `nft -f` bypasses them.
 
 Use `./` include paths relative to the policy root. Keep included files under
 `local.d` or `include.d` so the snapshot captures them. An absolute include can
@@ -676,10 +677,11 @@ wrapper includes the baseline and the rule directories.
 For templates, Jinja searches `./templates` before the package templates. It
 uses the same search order for imports and includes. nftables trims whitespace
 around Jinja blocks and keeps trailing newlines. The firewall context owns
-`/etc/systemd/system/nftables.service.d`. Docker and libvirt register drop-ins
-with the context. The context creates the directory if a deploy registers a
-file. It writes the drop-ins before it reloads systemd or applies the policy. A
-change to the service unit or a drop-in triggers a systemd daemon reload.
+`/etc/systemd/system/nftables.service.d`. If you need to change the nftables
+unit itself, use `firewall.register_service_drop_in()`. The context creates the
+directory if a deploy registers a drop-in. It writes registered drop-ins and
+callback units before it reloads systemd or applies the policy. A change to a
+unit or drop-in triggers a systemd daemon reload.
 
 ```python
 from mdinfra.contexts.firewall import Firewall
@@ -820,22 +822,17 @@ accepts forwarded traffic to or from the bridges in its own table. Docker's
 forwarding rules can still drop that traffic.
 
 The `docker-nftables-sync.service` unit updates the set when Docker creates or
-removes a bridge network. It also restores the set after the deploy applies the
-firewall and after `nftables.service` reloads or restarts. The unit runs
+removes a bridge network. The unit runs
 `/usr/local/libexec/mdinfra/docker/sync-nftables` and keeps its lock file in
 `/run/mdinfra/docker`.
 
-The default, `enforce_entire_ruleset=False`, preserves Docker’s rules. If you
-set `enforce_entire_ruleset=True`, nftables deletes Docker’s tables when it
-loads the policy. The `docker-nftables-recover.service` unit then restarts
-Docker if it is running. Docker rebuilds its tables and starts the bridge sync
-unit. The restart can interrupt running containers.
-
-If you load the rules directly with `nft -f`, run
-`systemctl reload docker-nftables-sync.service` to restore the set. If that load
-flushed the whole ruleset, run
-`systemctl restart docker-nftables-recover.service` instead. Omit `firewall` to
-install only the packages.
+After a policy load, `mdinfra-nftables-reload-docker.service` runs the Docker
+callback. If Docker is running, the callback asks the bridge sync unit to
+restore the set. The default, `enforce_entire_ruleset=False`, preserves Docker’s
+rules. If you set `enforce_entire_ruleset=True`, nftables deletes Docker’s rules
+when it loads the policy. The callback restarts Docker if it is running so that
+it can rebuild its rules before bridge sync. The restart can interrupt running
+containers. Omit `firewall` to install only the packages.
 
 ### libvirt daemon
 
@@ -858,21 +855,17 @@ with Firewall(host.data.get("nftables", {})) as firewall:
 Pass the `libvirt` configuration dictionary explicitly. The deployment installs
 the hook dispatcher, DNS forwarding hook, and guest defaults with or without a
 firewall context. If you pass an open context, it registers guest-bridge
-requirements and installs the firewall hooks and restoration units.
+requirements and installs the firewall hook and recovery executable.
 
-The libvirt deployment owns five integration templates under
+The libvirt deployment owns three firewall integration templates under
 `src/mdinfra/templates/libvirt`:
 
 - `integration-with-nft.sh.j2` installs
   `/etc/libvirt/hooks/network.d/integration-with-nft`.
 - `integrate-with-libvirt.nft.j2` installs
   `/etc/nftables/include.d/20-libvirt.nft`.
-- `run-before-libvirtd.conf.j2` installs
-  `/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf`.
 - `restore-nftables.sh.j2` installs
   `/usr/local/libexec/mdinfra/libvirt/restore-nftables`.
-- `libvirt-nftables-restore.service.j2` installs
-  `/etc/systemd/system/libvirt-nftables-restore.service`.
 
 Put local overrides for libvirt templates in `templates/libvirt`.
 
@@ -952,35 +945,18 @@ runtime hooks. For example, set the table with
 `Firewall({"table_name": "firewall"})`. The complete plan keeps the libvirt rule
 only while the deployment registers it.
 
-The systemd drop-in orders nftables before `libvirtd.service` and starts
-`libvirt-nftables-restore.service` after nftables starts. The restoration
-service also restarts when nftables restarts. `ReloadPropagatedFrom=` forwards
-nftables reloads to the restoration service. Its `After=` ordering makes
-recovery run after the firewall loads. This separate service avoids waiting for
-libvirt from within nftables startup.
-
-If `nftables.enforce_entire_ruleset` is `true`, the restoration service runs
-`systemctl restart libvirtd.service` before bridge restoration. A daemon reload
-keeps libvirt’s cached global-chain state and cannot rebuild deleted tables.
-Restarting the daemon clears that cache and rebuilds rules for active networks.
-The restoration service waits for the restart before restoring bridge
+After a policy load, `mdinfra-nftables-reload-libvirtd.service` runs the libvirt
+callback. If `nftables.enforce_entire_ruleset` is `true`, the callback runs
+`systemctl restart libvirtd.service` before it restores bridge membership. A
+daemon reload keeps libvirt’s cached chain state and cannot rebuild deleted
+tables. A daemon restart clears that cache and rebuilds rules for active
+networks. If the setting is `false`, the callback only restores bridge
 membership.
 
-It does this on both start and reload. The post-apply callback restarts the same
-restoration service after the complete policy applies. If that recovery fails,
-run `systemctl restart libvirt-nftables-restore.service` to retry it. If the
-setting is `false`, recovery only restores bridge membership.
-
-The libvirt deployment owns the restoration service. The firewall context writes
-the drop-in registered by libvirt. The main firewall unit does not refer to
-libvirt.
-
-The restoration script connects to `network:///system` with `virsh` and reads
-live XML for each active network. It calls only `integration-with-nft` with
-`started begin -`, not the dispatcher or other network hooks. The script does
-not reload or restart libvirt or its networks. The restoration service owns the
-conditional daemon restart, not the script. Guest traffic can be interrupted
-between the firewall load and recovery.
+The callback connects to `network:///system` with `virsh` and reads live XML for
+each active network. It calls `integration-with-nft` with `started begin -`. It
+does not call the dispatcher or other network hooks. Guest traffic can be
+interrupted between the firewall load and recovery.
 
 The initial interface set is empty. Set `libvirt.daemon.bridge_interfaces` to
 include bridges immediately when the firewall rules load:
@@ -994,27 +970,15 @@ hosts = [
 ]
 ```
 
-A direct load with `nft -f` does not trigger bridge restoration. After such a
-load, run `systemctl restart libvirt-nftables-restore.service` to restore the
-bridges. A failed daemon restart or query marks the restoration service as
-failed. The network helper logs nft failures without blocking libvirt. Running
-`/usr/local/libexec/mdinfra/libvirt/restore-nftables` alone restores only
-`libvirt_ifaces`, not libvirt’s own firewall tables.
+A failed daemon restart or query marks the recovery unit as failed. The network
+helper logs nft failures without blocking libvirt. The restart command starts
+libvirtd if it is inactive. This integration targets monolithic
+`libvirtd.service`, not modular `virtnetworkd.service` installations. The daemon
+restart does not stop or restart guest networks.
 
-The restoration service does not require `libvirtd.service` through `Requires=`.
-That dependency can stop the restoration service when it restarts the daemon.
-The restart command starts libvirtd if it is inactive and waits for it to start.
-This integration targets monolithic `libvirtd.service`, not modular
-`virtnetworkd.service` installations. Guest networks are not stopped or
-restarted. Use `enforce_entire_ruleset = False` to preserve libvirt’s tables and
-avoid restarting the daemon after firewall application.
-
-The libvirt deploy reloads systemd if the restoration unit changes. The firewall
-context reloads systemd if the nftables drop-in changes. If libvirt runs when
-the deploy changes its backend or installs hooks, restart the daemon during a
-maintenance window to activate them. With full-ruleset enforcement, the
-restoration service restarts the daemon as part of recovery. Service restarts
-and firewall changes can interrupt guest traffic.
+If libvirt runs when the deployment changes its backend or installs hooks,
+restart the daemon during a maintenance window to activate them. With full
+ruleset enforcement, the callback restarts libvirt as part of recovery.
 
 ## Legalese
 

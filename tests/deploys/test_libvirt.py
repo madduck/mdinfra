@@ -87,7 +87,6 @@ def _commands(
     state = State(inventory, Config())  # type: ignore[no-untyped-call]
     connect_all(state)
     firewall = create_autospec(Firewall, instance=True)
-    firewall.enforce_entire_ruleset = False
     firewall.template_context = {
         "table_name": "filter",
         "input_chain_name": "input_new",
@@ -114,7 +113,10 @@ def _commands(
             )
         },
     )
-    firewall.after_apply.assert_called_once()
+    firewall.on_reload.assert_called_once_with(
+        "libvirtd.service",
+        callback="/usr/local/libexec/mdinfra/libvirt/restore-nftables",
+    )
     run_ops(state)
     host = inventory.get_host(HOST)
     assert state.results[host].error_ops == 0

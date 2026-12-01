@@ -1,10 +1,2 @@
 [Unit]
-Wants=docker-nftables-sync.service
-{% if full_flush %}
-Before=docker.service
-Wants=docker-nftables-recover.service
-
-[Service]
-# Queue recovery after the policy load succeeds. It is ordered after this unit.
-ExecReload=/bin/systemctl --no-block reload-or-restart docker-nftables-recover.service
-{% endif %}
+Wants={{ sync_unit }}

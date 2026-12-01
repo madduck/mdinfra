@@ -39,10 +39,10 @@ class PolicyHost:
         """Return the persistent link to the last accepted policy."""
         return self.root / "state" / "current"
 
-    def run(self, action: str, *, status: int = 0) -> str:
+    def run(self, action: str, *callbacks: str, status: int = 0) -> str:
         """Run a policy helper action, compare its status and return its output."""
         result = subprocess.run(  # nosec B603
-            [str(self.root / "policy"), action],
+            [str(self.root / "policy"), action, *callbacks],
             env={**os.environ, "PATH": f"{self.root}:{os.environ['PATH']}"},
             capture_output=True,
             text=True,
@@ -52,11 +52,11 @@ class PolicyHost:
         assert result.returncode == status, result.stderr
         return result.stdout.strip()
 
-    def reboot(self) -> None:
+    def reboot(self, *callbacks: str) -> None:
         """Clear the runtime marker and start the service."""
         for path in self.runtime.iterdir():
             path.unlink()
-        self.run("start")
+        self.run("start", *callbacks)
 
     def set_rule(self, text: str) -> None:
         """Edit a local rule in the draft directory."""
@@ -110,6 +110,17 @@ fi
         encoding="utf-8",
     )
     fake_nft.chmod(0o755)
+    systemctl = tmp_path / "systemctl"
+    applied = quote(str(tmp_path / "applied"))
+    callbacks = quote(str(tmp_path / "callbacks"))
+    systemctl.write_text(
+        "#!/bin/sh\nset -eu\n"
+        f"test -f {applied}\n"
+        f"printf '%s\\n' \"$*\" >>{callbacks}\n"
+        f"cat {applied} >>{callbacks}\n",
+        encoding="utf-8",
+    )
+    systemctl.chmod(0o755)
     helper = tmp_path / "policy"
     _, managed, _ = bootstrap_files(NftablesConfig(table_name="test_filter"))
     source = template_env.get_template(managed.template).render(**managed.context)
@@ -142,7 +153,8 @@ def test_reboot_uses_last_accepted_snapshot_after_failure(
 
     host.set_rule(bad_rule)
     assert host.run("check-current") == ""
-    host.run(action, status=status)
+    host.run(action, "test-callback.service", status=status)
+    assert not (host.root / "callbacks").exists()
     assert host.applied() == original
     assert host.current.readlink() == accepted
     assert set(accepted.parent.glob("policy.*")) == {accepted}
@@ -160,10 +172,15 @@ def test_start_after_publish_does_not_load_twice(policy_host: PolicyHost) -> Non
     host.run("publish")
     applied = host.root / "applied"
     applied.write_text("runtime state\n", encoding="utf-8")
-    host.run("start")
+    host.run("start", "test-callback.service")
     assert host.applied() == "runtime state\n"
-    host.reboot()
+    log = host.root / "callbacks"
+    assert not log.exists()
+    host.reboot("test-callback.service")
     assert "working rule" in host.applied()
+    assert log.read_text(encoding="utf-8") == (
+        "--no-block restart test-callback.service\n" + host.applied()
+    )
 
 
 def test_unchanged_policy_is_verified_without_reloading(
@@ -193,8 +210,12 @@ def test_reload_accepts_local_edits_for_next_boot(policy_host: PolicyHost) -> No
     host = policy_host
     host.run("publish")
     host.set_rule("new local rule")
-    host.run("reload")
+    host.run("reload", "first-callback.service", "second-callback.service")
     assert "new local rule" in host.applied()
+    assert (host.root / "callbacks").read_text(encoding="utf-8") == (
+        "--no-block restart first-callback.service second-callback.service\n"
+        + host.applied()
+    )
 
     host.set_rule("unaccepted local rule")
     host.reboot()

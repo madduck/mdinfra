@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Mapping
 from gettext import gettext as _
 from typing import Any, Literal
 
@@ -43,8 +44,9 @@ class Firewall(DeployContext[ManagedFile]):
     no changes if the verified policy matches the snapshot already active on
     this boot. The service starts from the last accepted complete policy, or
     the baseline if none exists. A service reload validates and applies the
-    policy from disk. Pyinfra logs finalisation under ``nftables``. Hosts share
-    one complete-policy write operation with per-host file lists and diffs.
+    policy from disk. Registered recovery executables run in separate units
+    after successful loads. Pyinfra logs finalisation under ``nftables``. Hosts
+    share one complete-policy write operation with per-host file lists and diffs.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -58,7 +60,7 @@ class Firewall(DeployContext[ManagedFile]):
         super().__init__()
         self._config = NftablesConfig.from_host_data(nftables or {})
         self._service_drop_ins: dict[str, ManagedFile] = {}
-        self._after_apply: dict[str, Callable[[Callable[[], bool]], None]] = {}
+        self._reload_callbacks: dict[str, str] = {}
 
     def allow_port(
         self,
@@ -186,32 +188,36 @@ class Firewall(DeployContext[ManagedFile]):
                 )
             )
 
-    def after_apply(
-        self, name: str, callback: Callable[[Callable[[], bool]], None]
-    ) -> None:
-        """Register operations to run after successful complete-policy application.
+    def on_reload(self, service: str, *, callback: str) -> None:
+        """Register a service executable to run after a successful firewall load.
 
-        The callback schedules Pyinfra operations under ``nftables`` during
-        finalisation. Pass its condition as ``_if`` to each operation. Pyinfra
-        evaluates the condition when it runs the operation. The condition is
-        true only if the complete policy loaded successfully.
+        The firewall generates one systemd unit per service. The unit runs
+        outside the firewall job, after both the firewall and daemon jobs.
+        It passes ``full`` if the configuration flushes the entire ruleset,
+        or ``managed`` if it only replaces the firewall table. The callback
+        must tolerate missing sets when the firewall loads the baseline.
 
         Args:
-            name: Stable owner-qualified callback identifier.
-            callback: Function that receives the policy-load condition and
-                schedules the follow-up operations.
+            service: Name of the daemon's systemd ``.service`` unit.
+            callback: Absolute path to a root-owned executable on the host.
 
         Raises:
             RuntimeError: If the context is not open on this host.
-            ValueError: If the identifier already names a different callback.
+            ValueError: If the service or path is invalid or the service already
+                has a different callback.
         """
         self._require_open()
-        previous = self._after_apply.get(name)
-        if previous is not None and previous is not callback:
+        if service == SERVICE_NAME or not re.fullmatch(
+            r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_.-]+)?\.service", service
+        ):
+            raise ValueError(_("Invalid firewall callback service") + f": {service!r}")
+        if not re.fullmatch(r"/[A-Za-z0-9_./-]+", callback):
+            raise ValueError(_("Invalid firewall callback path") + f": {callback!r}")
+        previous = self._reload_callbacks.setdefault(service, callback)
+        if previous != callback:
             raise ValueError(
-                _("The firewall callback has conflicting uses") + f": {name!r}"
+                _("The firewall callback has conflicting uses") + f": {service!r}"
             )
-        self._after_apply[name] = callback
 
     def _finalise(self) -> None:
         config = self._config
@@ -232,24 +238,50 @@ class Firewall(DeployContext[ManagedFile]):
             # Pyinfra hashes the function name, not the host's captured file list.
             return complete
 
-        baseline, helper, unit_file = bootstrap_files(config)
+        services = tuple(sorted(self._reload_callbacks))
+        reload_units = tuple(
+            f"mdinfra-nftables-reload-{service}" for service in services
+        )
+        baseline, helper, unit_file = bootstrap_files(
+            config, services=services, reload_units=reload_units
+        )
+        scope = "full" if self.enforce_entire_ruleset else "managed"
+
+        def get_unit_files() -> tuple[ManagedFile, ...]:
+            # Keep the operation hash shared across hosts with different units.
+            return (
+                unit_file,
+                *self._service_drop_ins.values(),
+                *(
+                    ManagedFile(
+                        f"/etc/systemd/system/{unit}",
+                        "nftables/reload-callback.service.j2",
+                        {
+                            "service": service,
+                            "firewall_service": SERVICE_NAME,
+                            "callback": self._reload_callbacks[service],
+                            "scope": scope,
+                        },
+                        mode="0644",
+                        user="root",
+                        group="root",
+                    )
+                    for service, unit in zip(services, reload_units, strict=True)
+                ),
+            )
+
         install_support()
         write_template(baseline, sudo=True, trim=True)
         write_template(helper, sudo=True, trim=True)
         if self._service_drop_ins:
             ensure_directory(_SERVICE_DROP_IN_DIR)
-
-        def get_unit_files() -> tuple[ManagedFile, ...]:
-            # Keep the operation hash shared across hosts with different drop-ins.
-            return (unit_file, *self._service_drop_ins.values())
-
         units = write_files(
-            name=_("Write the firewall unit and drop-ins"),
+            name=_("Write the firewall units and drop-ins"),
             managed_files=get_unit_files,
             trim=True,
             _sudo=True,
         )
-        reload_if_changed(units, name="Load the firewall unit")
+        reload_if_changed(units, name=_("Load the firewall units"))
         write_files(
             name=_("Write the complete firewall configuration"),
             managed_files=get_managed_files,
@@ -282,5 +314,10 @@ class Firewall(DeployContext[ManagedFile]):
             # The helper can still skip the load if another process published first.
             return applied.did_change() and "policy-applied" in applied.stdout_lines
 
-        for callback in self._after_apply.values():
-            callback(policy_loaded)
+        if reload_units:
+            server.shell(
+                name=_("Run firewall reload callbacks"),
+                commands=f"systemctl restart {' '.join(reload_units)}",
+                _if=policy_loaded,
+                _sudo=True,
+            )
