@@ -190,8 +190,8 @@ class NftablesConfig:
         accept_output: Accept all outgoing traffic by default.
         reject_instead_of_drop: Reject unwanted packets instead of dropping
             them, so the sender learns about the rejection.
-        blocklisted_entries: Reserved for the blocklist, which is not yet
-            implemented. Always empty for now.
+        blocklisted_entries: Reserved. The blocklist deploy manages bans through
+            the ``ban`` command instead.
         openports: Ports to open, in the ``openports`` grammar.
         chain_priority: The priority the filter chains hook at.
         enforce_entire_ruleset: Flush the whole ruleset on reload instead of

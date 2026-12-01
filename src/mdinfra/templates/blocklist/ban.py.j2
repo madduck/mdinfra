@@ -1,0 +1,288 @@
+#!/usr/bin/python3
+"""Manage source address bans in the host firewall."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import ipaddress
+import json
+import math
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from gettext import gettext as _
+from itertools import product
+from pathlib import Path
+from typing import Any, NamedTuple
+
+TABLE = {{ table_name | tojson }}
+NFT = {{ nft_path | tojson }}
+STATE = Path({{ state_dir | tojson }})
+ENTRIES = STATE / "entries.json"
+LOCK = Path({{ policy_lock | tojson }})
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+class Entry(NamedTuple):
+    """Store the absolute expiry time and comment for a ban."""
+
+    expires: float | None = None
+    comment: str | None = None
+
+
+def _nft(*args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([NFT, *args], encoding="utf-8", **kwargs)
+
+
+def _network(text: str) -> Network:
+    if "%" in text:
+        raise ValueError(
+            _("Use an IP address without a zone ID: {address}").format(address=text)
+        )
+    return ipaddress.ip_network(text)
+
+
+def _timeout(text: str) -> int:
+    if re.fullmatch(r"[0-9]+", text):
+        seconds = int(text)
+    else:
+        match = re.fullmatch(
+            r"(?:([0-9]+)d)?(?:([0-9]+)h)?(?:([0-9]+)m)?(?:([0-9]+)s)?", text
+        )
+        seconds = (
+            sum(
+                int(value or 0) * unit
+                for value, unit in zip(
+                    match.groups(), (86400, 3600, 60, 1), strict=True
+                )
+            )
+            if match
+            else 0
+        )
+    if not 0 < seconds < 2**31:
+        raise ValueError(
+            _(
+                "Invalid timeout: {time}. Use seconds or a duration such as 1h30m."
+            ).format(time=text)
+        )
+    return seconds
+
+
+def _additions(items: list[str], now: float) -> dict[str, Entry]:
+    entries: dict[str, Entry] = {}
+    args = iter(items)
+    address = next(args, None)
+    while address is not None:
+        network = _network(address)
+        entry = Entry()
+        address = next(args, None)
+        while address in ("timeout", "comment"):
+            value = next(args, None)
+            if value is None:
+                raise ValueError(
+                    _("Give a value after {modifier}.").format(modifier=address)
+                )
+            if address == "timeout":
+                entry = entry._replace(expires=now + _timeout(value))
+            else:
+                entry = entry._replace(comment=value)
+            address = next(args, None)
+        entries[str(network)] = entry
+    return entries
+
+
+def _saved(now: float) -> dict[str, Entry]:
+    try:
+        raw = json.loads(ENTRIES.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    return {
+        address: Entry(expires, comment)
+        for address, (expires, comment) in raw.items()
+        if expires is None or expires > now
+    }
+
+
+def _apply(entries: dict[str, Entry], now: float) -> None:
+    elements: dict[int, list[dict[str, Any]]] = {4: [], 6: []}
+    for address, entry in entries.items():
+        network = _network(address)
+        ip = str(network.network_address)
+        value: str | dict[str, Any] = ip
+        if network.prefixlen != network.max_prefixlen:
+            value = {"prefix": {"addr": ip, "len": network.prefixlen}}
+        element: dict[str, Any] = {"val": value}
+        if entry.expires is not None:
+            element["timeout"] = math.ceil(entry.expires - now)
+        if entry.comment is not None:
+            element["comment"] = entry.comment
+        elements[network.version].append({"elem": element})
+
+    # An nftables batch replaces both address families or leaves both unchanged.
+    batch: list[dict[str, Any]] = []
+    for version, members in elements.items():
+        target = {"family": "inet", "table": TABLE, "name": f"blocklist{version}"}
+        batch.append({"flush": {"set": target}})
+        if members:
+            batch.append({"add": {"element": {**target, "elem": members}}})
+    _nft(
+        "--json",
+        "--file",
+        "-",
+        input=json.dumps({"nftables": batch}, ensure_ascii=False),
+        check=True,
+    )
+
+
+def _available() -> bool:
+    table = _nft(
+        "--json",
+        "--terse",
+        "list",
+        "table",
+        "inet",
+        TABLE,
+        capture_output=True,
+        check=True,
+    )
+    return any(
+        item.get("set", {}).get("name") == "blocklist4"
+        for item in json.loads(table.stdout)["nftables"]
+    )
+
+
+def _contains(name: str, network: Network) -> bool:
+    address = (
+        network.network_address
+        if network.prefixlen == network.max_prefixlen
+        else network
+    )
+    result = _nft(
+        "get",
+        "element",
+        "inet",
+        TABLE,
+        f"{name}{network.version}",
+        "{",
+        str(address),
+        "}",
+        capture_output=True,
+    )
+    return result.returncode == 0
+
+
+def _arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=_("Manage source address bans in the host firewall.")
+    )
+    modes = parser.add_mutually_exclusive_group()
+    for flags, mode, help_text in (
+        (("-b", "--ban"), "ban", _("add or update bans (the default)")),
+        (("-u", "--unban"), "unban", _("remove bans")),
+        (
+            ("-q", "--query", "-t", "--test"),
+            "query",
+            _("show membership in both lists"),
+        ),
+        (("-l", "--list"), "list", _("list the live allowlist and blocklist")),
+    ):
+        modes.add_argument(
+            *flags, dest="mode", action="store_const", const=mode, help=help_text
+        )
+    modes.add_argument("--restore", choices=("managed", "full"), help=argparse.SUPPRESS)
+    parser.set_defaults(mode="ban")
+    parser.add_argument(
+        "-n", action="store_true", help=_("list numeric addresses without DNS")
+    )
+    parser.add_argument(
+        "items",
+        nargs="*",
+        metavar="IP",
+        help=_(
+            "IP address or CIDR network. For each ban, append 'timeout DURATION' "
+            "or 'comment TEXT' if needed."
+        ),
+    )
+    args = parser.parse_args()
+    if args.n and args.mode != "list":
+        parser.error(_("Use -n with --list."))
+    if not (args.restore or args.mode == "list") and not args.items:
+        parser.error(_("Give at least one IP address or network."))
+    if (args.restore or args.mode == "list") and args.items:
+        parser.error(_("This mode does not take IP addresses."))
+    return args
+
+
+def _run(args: argparse.Namespace) -> None:
+    if args.mode == "list":
+        # Do not delay policy loads while nftables resolves names.
+        options = () if args.n else ("--reversedns",)
+        for name in ("allowlist4", "allowlist6", "blocklist4", "blocklist6"):
+            _nft(*options, "list", "set", "inet", TABLE, name, check=True)
+        return
+
+    with LOCK.open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not _available():
+            if args.restore:
+                return  # The baseline intentionally omits the blocklist.
+            raise ValueError(
+                _("The blocklist is not loaded. Apply the blocklist deploy.")
+            )
+        now = time.time()
+        if args.restore:
+            _apply(_saved(now), now)
+        elif args.mode == "query":
+            for network, name in product(
+                map(_network, args.items), ("allowlist", "blocklist")
+            ):
+                message = (
+                    _("{network} is in {list_name}")
+                    if _contains(name, network)
+                    else _("{network} is not in {list_name}")
+                )
+                print(message.format(network=network, list_name=name))
+        else:
+            entries = _saved(now)
+            if args.mode == "ban":
+                entries.update(_additions(args.items, now))
+            else:
+                removals = {str(_network(item)) for item in args.items}
+                for address in sorted(removals - entries.keys()):
+                    print(
+                        _("{network} is not blocklisted.").format(network=address),
+                        file=sys.stderr,
+                    )
+                entries = {
+                    key: entry for key, entry in entries.items() if key not in removals
+                }
+            with tempfile.TemporaryDirectory(dir=STATE) as scratch:
+                draft = Path(scratch) / ENTRIES.name
+                draft.write_text(
+                    json.dumps(entries, ensure_ascii=False) + "\n", encoding="utf-8"
+                )
+                _apply(entries, now)
+                draft.replace(ENTRIES)
+
+
+def main() -> int:
+    """Run the requested blocklist command and return its exit status."""
+    args = _arguments()
+    try:
+        _run(args)
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr.rstrip(), file=sys.stderr)
+        return error.returncode
+    except (OSError, ValueError) as error:
+        print(f"ban: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

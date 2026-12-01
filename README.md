@@ -756,6 +756,48 @@ with Firewall(
     pass
 ```
 
+### Blocklist
+
+Call `blocklist.ensure()` with an open firewall context. The deploy registers
+`/etc/nftables/include.d/05-blocklist.nft` and installs `/usr/local/sbin/ban`.
+The baseline policy does not load the blocklist.
+
+```python
+from mdinfra.contexts.firewall import Firewall
+from mdinfra.deploys import blocklist
+
+with Firewall() as firewall:
+    blocklist.ensure(firewall=firewall)
+```
+
+The blocklist drops incoming and forwarded packets from banned IPv4 and IPv6
+sources, including packets from established connections. The allowlist exempts
+loopback addresses from bans. Exempt traffic still follows the other firewall
+rules. Do not ban the source of your management connection. A ban can cut off
+SSH access even if the SSH safety hatch is enabled.
+
+After the complete firewall policy loads, run these commands on the target host:
+
+```sh
+sudo ban 102.0.2.10 timeout 1h30m comment 'Repeated failed logins'
+sudo ban 2001:db8::/64
+sudo ban --query 102.0.2.10
+sudo ban --list -n
+sudo ban --unban 102.0.2.10
+```
+
+Pass an IP address or a network in CIDR notation, such as `102.0.2.0/24`. For a
+temporary ban, use `timeout` with seconds or units `d`, `h`, `m` and `s` in that
+order. Without a timeout, the ban stays until you remove it. To change a ban,
+add the same address or network again. Use `--list` without `-n` to request
+names through reverse DNS. See [`ban(8)`](docs/ban.8) for command options.
+
+`ban` saves entries under `/var/lib/mdinfra/blocklist`. The firewall restores
+unexpired entries after a successful policy load, including at boot. Bans do not
+apply between the load and restoration. Use `ban` rather than direct `nft`
+commands to edit the blocklist sets. A `ban` update or a firewall reload
+replaces entries that you add directly to those sets.
+
 ### Mosh
 
 The `mdinfra.deploys.mosh` module installs Mosh. If you pass an open firewall

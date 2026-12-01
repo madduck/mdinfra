@@ -1,0 +1,45 @@
+table inet {{ table_name }} {
+{% for version, keyword, loopback in [(4, "ip", "127.0.0.0/8"), (6, "ip6", "::1")] %}
+    set blocklist{{ version }} {
+        typeof {{ keyword }} saddr
+        flags interval,timeout
+    }
+
+    set allowlist{{ version }} {
+        typeof {{ keyword }} saddr
+        flags interval,timeout
+        counter
+        elements = { {{ loopback }} comment "Loopback" }
+    }
+
+{% for list, timeout in [("blocklist", "5m"), ("allowlist", "5s")] %}
+    set {{ list }}_loglimit{{ version }} {
+        typeof {{ keyword }} saddr
+        size 65535
+        flags dynamic,timeout
+        timeout {{ timeout }}
+    }
+
+{% endfor %}
+{% endfor %}
+    chain blocklist_allowed {
+        ip saddr != @allowlist_loglimit4 update @allowlist_loglimit4 { ip saddr } log prefix "[block- & allowlisted] "
+        ip6 saddr != @allowlist_loglimit6 update @allowlist_loglimit6 { ip6 saddr } log prefix "[block- & allowlisted] "
+        return
+    }
+
+    chain blocklist_policy {
+        ip saddr @allowlist4 goto blocklist_allowed
+        ip6 saddr @allowlist6 goto blocklist_allowed
+        ip saddr != @blocklist_loglimit4 update @blocklist_loglimit4 { ip saddr } log prefix "[blocklisted] "
+        ip6 saddr != @blocklist_loglimit6 update @blocklist_loglimit6 { ip6 saddr } log prefix "[blocklisted] "
+        drop
+    }
+
+{% for chain in ["input_pre", "forward_pre"] %}
+    chain {{ chain }} {
+        ip saddr @blocklist4 jump blocklist_policy
+        ip6 saddr @blocklist6 jump blocklist_policy
+    }
+{% endfor %}
+}

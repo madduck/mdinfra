@@ -1,0 +1,73 @@
+.TH BAN 8
+.SH NAME
+ban \- manage source address bans in the host firewall
+.SH SYNOPSIS
+.SY ban
+.OP \-b
+.I IP
+.RI [ "timeout DURATION" ]
+.RI [ "comment TEXT" ]
+.RI [ "IP ..." ]
+.YS
+.SY ban
+.B \-u
+.IR "IP ..."
+.YS
+.SY ban
+.B \-q
+.IR "IP ..."
+.YS
+.SY ban
+.B \-l
+.OP \-n
+.YS
+.SH DESCRIPTION
+Run
+.B ban
+as root on a host with the mdinfra blocklist deploy.
+Use an IPv4 or IPv6 address, or a network in CIDR notation.
+A ban drops incoming and forwarded packets, including packets from established connections.
+The allowlist exempts loopback traffic from bans, not from other firewall rules.
+.PP
+Do not ban the source of your management connection.
+A ban can cut off SSH access even if the SSH safety hatch is enabled.
+.SH OPTIONS
+.TP
+.BR \-b ", " \-\-ban
+Add or update bans. This is the default.
+After each address, use
+.B timeout
+with seconds or a duration such as 1h30m.
+Use days (d), hours (h), minutes (m) and seconds (s) in that order.
+Without a timeout, the ban stays until you remove it.
+Use
+.B comment
+with text in shell quotes to attach a note to the ban.
+.TP
+.BR \-u ", " \-\-unban
+Remove bans. Pass the same addresses or networks that you added.
+.TP
+.BR \-q ", " \-\-query ", " \-t ", " \-\-test
+Report whether each address or network is in the allowlist and blocklist.
+.TP
+.BR \-l ", " \-\-list
+List the live entries in both lists. Add
+.B \-n
+for numeric addresses without reverse DNS lookup.
+.SH FILES
+.TP
+.I /var/lib/mdinfra/blocklist/entries.json
+Saved bans. The firewall restores unexpired entries after it loads the policy, including at boot.
+Use
+.B ban
+instead of editing this file or the live nftables blocklist sets.
+.SH EXAMPLES
+.EX
+sudo ban 102.0.2.10 timeout 1h30m comment 'Repeated failed logins'
+sudo ban 2001:db8::/64
+sudo ban \-\-query 102.0.2.10
+sudo ban \-\-list \-n
+sudo ban \-\-unban 102.0.2.10
+.EE
+.SH SEE ALSO
+.BR nft (8)
