@@ -132,6 +132,8 @@ def test_deploy_installs_and_queues_the_service(
     assert f"chown acmecert:acmecert {_STATE}" in commands
     assert f"chown acmecert:acmecert {_LOG}" in commands
     assert f"chmod 755 {_LOG}" in commands
+    for root in ("/var/lib/mdinfra", "/var/log/mdinfra", "/usr/local/libexec/mdinfra"):
+        assert not any(cmd.endswith(f" {root}") for cmd in commands)
     assert any(
         "apt-get" in cmd
         and all(

@@ -208,8 +208,6 @@ def _schedule_issuance(
         _sudo=True,
     )
     ensure_directory(str(ACMECERT_HOME), user="acmecert", group="acmecert", mode="2755")
-    for path in (STATE_PATH, LOG_PATH, LIBEXEC_PATH):
-        ensure_directory(str(path))
     state_dir = ensure_directory(
         _BASE_DIR, user="acmecert", group="acmecert", mode="0700"
     )

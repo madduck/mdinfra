@@ -99,7 +99,6 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
         f"{_HOOK_DIR}/network.d",
         "/etc/tmpfiles.d",
         _DNSMASQ_DIR,
-        str(RUNTIME_PATH),
         str(_DNSMASQ_RUNTIME),
     ):
         ensure_directory(path)

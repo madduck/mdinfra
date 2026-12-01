@@ -209,6 +209,8 @@ def test_creates_dns_servers_list_only_when_missing() -> None:
     )
     assert commands.index(create) < commands.index(configure)
     assert create not in _commands({"/run/mdinfra/libvirt/servers": "# Live rules\n"})
+    assert "mkdir -p /run/mdinfra/libvirt" in commands
+    assert not any(cmd.endswith(" /run/mdinfra") for cmd in commands)
 
 
 def test_restarts_dnsmasq_only_when_installing_the_servers_file_setting() -> None:

@@ -233,7 +233,8 @@ publisher does not start or restart services. If a reload fails, the publisher
 retries it on its next run.
 
 Pyinfra labels publisher setup `certificates` and renewal setup `letsencrypt`.
-It runs publisher setup first.
+It runs publisher setup first. Renewal sets ownership and permissions on its own
+subdirectories, not on the shared `mdinfra` parent directories.
 
 Pass the DNS update server as `server`. To specify a port, add a space and the
 port number after the server name. Pass the update zone as `zone`. The TSIG key
@@ -892,8 +893,9 @@ in `/run/mdinfra/libvirt/servers` and reloads the running host dnsmasq when the
 list changes. If the `servers-file` setting changes while the service runs, the
 deployment tests the main configuration and drop-ins with `dnsmasq --test`. If
 the test passes, the deployment restarts the service. At boot,
-`systemd-tmpfiles` creates an empty list. The hook applies only to network
-events. It does not scan networks that are already active.
+`systemd-tmpfiles` creates an empty list. Libvirt manages `/run/mdinfra/libvirt`
+without setting ownership or permissions on `/run/mdinfra`. The hook applies
+only to network events. It does not scan networks that are already active.
 
 #### Configure guest defaults and firewall integration
 
