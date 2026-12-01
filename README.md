@@ -861,9 +861,10 @@ with Sudoers() as sudoers, Firewall() as firewall:
 A jail watches logs and blocks addresses that match its rules. The `sshd` jail
 blocks an address for one hour after five failures in an hour. The `recidive`
 jail blocks an address for 30 days after three bans in three days. Both jails
-read the systemd journal. The deployment writes their files in
-`/etc/fail2ban/jail.d`, the nftables action in `/etc/fail2ban/action.d`, and the
-journal logging configuration in `/etc/fail2ban/fail2ban.d`.
+read the systemd journal. The `recidive` jail can only see bans that Fail2Ban
+logs to the journal. The deployment writes the jail files in
+`/etc/fail2ban/jail.d` and the nftables action in `/etc/fail2ban/action.d`. It
+leaves the log destination unchanged.
 
 Add trusted operators to the `f2badmin` group. From a terminal, run `f2b status`
 to list jails, `f2b get sshd banned` to list banned SSH addresses, or

@@ -80,7 +80,7 @@ def test_installs_fail2ban(
     assert "create chain <table_family> <table> block_policy" in action
     assert "add rule <table_family> <table> block_policy drop" in action
     assert "<_nft_shutdown_table>" not in action
-    assert "logtarget = SYSOUT\n" in uploaded[_LOGGING]
+    assert _LOGGING not in uploaded
     for jail, threshold, window, duration in (
         ("sshd", 5, "1h", "1h"),
         ("recidive", 3, "3d", "30d"),

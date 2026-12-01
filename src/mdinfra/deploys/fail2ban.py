@@ -73,7 +73,6 @@ def ensure(*, firewall: Firewall, sudoers: Sudoers) -> None:
             )
             for path, template in (
                 ("action.d/nftables-common.local", "nftables-common.local"),
-                ("fail2ban.d/50-mdinfra.conf", "logging.conf"),
                 ("jail.d/recidive.conf", "recidive.conf"),
                 ("jail.d/sshd.conf", "sshd.conf"),
             )
