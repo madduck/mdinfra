@@ -4,5 +4,5 @@ backend = systemd
 findtime = 3d
 maxretry = 3
 bantime = 30d
-banaction = nftables[type=allports]
-action = %(banaction)s
+banaction = nftables[type=allports,comment="fail2ban::recidive"]
+action = %(banaction)s[bantime="%(bantime)s"]

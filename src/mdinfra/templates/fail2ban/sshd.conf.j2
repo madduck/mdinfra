@@ -5,5 +5,5 @@ filter = sshd[mode=aggressive]
 findtime = 1h
 maxretry = 5
 bantime = 1h
-banaction = nftables[type=allports]
-action = %(banaction)s
+banaction = nftables[type=allports,comment="fail2ban::sshd"]
+action = %(banaction)s[bantime="%(bantime)s"]

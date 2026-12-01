@@ -90,7 +90,10 @@ def test_installs_fail2ban(
         assert f"maxretry = {threshold}\n" in config
         assert f"findtime = {window}\n" in config
         assert f"bantime = {duration}\n" in config
-        assert "banaction = nftables[type=allports]" in config
+        lines = config.splitlines()
+        banaction = f'banaction = nftables[type=allports,comment="fail2ban::{jail}"]'
+        assert banaction in lines
+        assert 'action = %(banaction)s[bantime="%(bantime)s"]' in lines
     assert "filter = sshd[mode=aggressive]" in uploaded[f"{_JAILS}/sshd.conf"]
     scope = "full" if full_flush else "managed"
     assert (
