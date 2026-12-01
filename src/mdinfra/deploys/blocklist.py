@@ -16,6 +16,7 @@ from ..util import ManagedFile
 if TYPE_CHECKING:
     from ..contexts.firewall import Firewall
 
+_TABLE = "blocklist"
 _BAN = "/usr/local/sbin/ban"
 _LIBEXEC = LIBEXEC_PATH / "blocklist"
 _RESTORE = str(_LIBEXEC / "restore-nftables")
@@ -24,13 +25,26 @@ _STATE = str(STATE_PATH / "blocklist")
 
 @deploy(name="blocklist")
 def ensure(*, firewall: Firewall) -> None:
-    """Block selected inbound and forwarded sources and install ``ban``.
+    """Install ``ban`` and filter sources in the dedicated blocklist table.
 
     Args:
         firewall: Open context that loads the blocklist and restores saved bans.
+
+    Raises:
+        ValueError: If the host firewall uses the dedicated blocklist table name.
     """
+    if firewall.template_context["table_name"] == _TABLE:
+        raise ValueError(
+            _(
+                "Use a host firewall table name other than blocklist. "
+                "The deploy uses the dedicated blocklist table."
+            )
+        )
     firewall.register_fragment(
-        "blocklist", template="blocklist/blocklist.nft.j2", priority=5
+        "blocklist",
+        template="blocklist/blocklist.nft.j2",
+        context={"blocklist_table": _TABLE},
+        priority=5,
     )
     # The name identifies the callback owner. The blocklist has no daemon.
     firewall.on_reload("mdinfra-blocklist.service", callback=_RESTORE)
@@ -38,7 +52,7 @@ def ensure(*, firewall: Firewall) -> None:
     ensure_directory(str(_LIBEXEC))
     ensure_directory(_STATE, mode="0700")
     context = {
-        **firewall.template_context,
+        "blocklist_table": _TABLE,
         "ban_path": _BAN,
         "state_dir": _STATE,
         "policy_lock": f"{STATE_DIR}/lock",

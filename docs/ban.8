@@ -25,6 +25,8 @@ ban \- manage source address bans in the host firewall
 Run
 .B ban
 as root on a host with the mdinfra blocklist deploy.
+The command uses the dedicated nftables table
+.BR "inet blocklist" .
 Use an IPv4 or IPv6 address, or a network in CIDR notation.
 A ban drops incoming and forwarded packets, including packets from established connections.
 The allowlist exempts loopback traffic from bans, not from other firewall rules.

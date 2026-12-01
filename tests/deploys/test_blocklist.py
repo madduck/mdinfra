@@ -23,7 +23,7 @@ _RESTORE = "/usr/local/libexec/mdinfra/blocklist/restore-nftables"
 def test_registers_fragment_command_and_recovery(
     state: State, host: Host, full: bool
 ) -> None:
-    """Use the configured table in the fragment and CLI, not in the baseline."""
+    """Use a separate table and replace only chains owned by the blocklist."""
     uploaded: dict[str, str] = {}
     original = FakeConnector.put_file
 
@@ -42,19 +42,38 @@ def test_registers_fragment_command_and_recovery(
         run_ops(state)
 
     fragment = uploaded["/etc/nftables/include.d/05-blocklist.nft"]
-    assert "table inet hostfw {" in fragment
-    assert "chain input_pre {" in fragment
-    assert "chain forward_pre {" in fragment
-    assert fragment.count("ip saddr @blocklist4 jump blocklist_policy") == 2
-    assert fragment.count("ip6 saddr @blocklist6 jump blocklist_policy") == 2
+    assert "table inet blocklist {" in fragment
+    assert "hostfw" not in fragment
+    assert "delete table" not in fragment and "flush table" not in fragment
+    assert {
+        line for line in fragment.splitlines() if line.startswith("flush chain ")
+    } == {
+        f"flush chain inet blocklist {chain}"
+        for chain in (
+            "block_policy",
+            "blocklist_allowed",
+            "blocklist_input",
+            "blocklist_forward",
+        )
+    }
+    assert {
+        line for line in fragment.splitlines() if line.startswith("flush set ")
+    } == {"flush set inet blocklist allowlist4", "flush set inet blocklist allowlist6"}
+    for hook in ("input", "forward"):
+        assert f"chain blocklist_{hook} {{" in fragment
+        assert (
+            f"type filter hook {hook} priority filter - 2; policy accept;" in fragment
+        )
+    assert fragment.count("ip saddr @blocklist4 jump block_policy") == 2
+    assert fragment.count("ip6 saddr @blocklist6 jump block_policy") == 2
     assert "ip saddr @allowlist4 goto blocklist_allowed" in fragment
     assert "ip6 saddr @allowlist6 goto blocklist_allowed" in fragment
-    assert "return" in fragment and "accept" not in fragment
+    assert "return" in fragment
     assert "127.0.0.0/8" in fragment and "::1" in fragment
     assert "blocklist" not in uploaded["/etc/nftables/baseline.nft"]
     ban = uploaded["/usr/local/sbin/ban"]
     assert ban.startswith("#!/usr/bin/python3\n# Managed by mdinfra\n")
-    assert 'TABLE = "hostfw"' in ban
+    assert 'TABLE = "blocklist"' in ban
     assert 'Path("/var/lib/mdinfra/blocklist")' in ban
     assert "exec /usr/local/sbin/ban --restore" in uploaded[_RESTORE]
     scope = "full" if full else "managed"
@@ -68,3 +87,14 @@ def test_registers_fragment_command_and_recovery(
     assert commands.index(f"{POLICY_TOOL} publish") < commands.index(
         f"systemctl restart {_UNIT}"
     )
+
+
+def test_rejects_reuse_as_host_firewall_table(state: State) -> None:
+    """Keep the host firewall and blocklist table names distinct."""
+
+    def deploy() -> None:
+        with Firewall({"table_name": "blocklist"}) as fw:
+            blocklist.ensure(firewall=fw)
+
+    with pytest.raises(ValueError, match="dedicated blocklist table"):
+        add_deploy(state, deploy)

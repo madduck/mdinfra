@@ -24,6 +24,7 @@ def ban(
     script = tmp_path / "ban"
     script.write_text(
         template_env.get_template("blocklist/ban.py.j2").render(
+            blocklist_table="blocklist",
             table_name="hostfw",
             nft_path="/test/nft",
             state_dir=str(tmp_path),
@@ -38,13 +39,18 @@ def ban(
         calls.append((args, json.loads(kwargs["input"]) if "input" in kwargs else None))
         output = ""
         status = 0
-        if args[1:4] == ["--json", "--terse", "list"]:
-            sets = (
-                [] if (tmp_path / "baseline").exists() else ["blocklist4", "blocklist6"]
-            )
-            output = json.dumps(
-                {"nftables": [{"set": {"name": name}} for name in sets]}
-            )
+        if args[1:] == ["--json", "--terse", "list", "sets", "inet"]:
+            # A host firewall set or a Fail2Ban set cannot stand in for our sets.
+            sets = [
+                {"table": "hostfw", "name": "blocklist4"},
+                {"table": "blocklist", "name": "addr-set-sshd"},
+            ]
+            if not (tmp_path / "baseline").exists():
+                sets.extend(
+                    {"table": "blocklist", "name": name}
+                    for name in ("blocklist4", "blocklist6")
+                )
+            output = json.dumps({"nftables": [{"set": item} for item in sets]})
         elif args[1:3] == ["get", "element"]:
             status = int(args[5] != "blocklist6")
         elif "input" in kwargs and (tmp_path / "reject").exists():
@@ -82,7 +88,7 @@ def test_add_update_and_remove(
                     "flush": {
                         "set": {
                             "family": "inet",
-                            "table": "hostfw",
+                            "table": "blocklist",
                             "name": "blocklist4",
                         }
                     }
@@ -91,7 +97,7 @@ def test_add_update_and_remove(
                     "add": {
                         "element": {
                             "family": "inet",
-                            "table": "hostfw",
+                            "table": "blocklist",
                             "name": "blocklist4",
                             "elem": [
                                 {
@@ -111,7 +117,7 @@ def test_add_update_and_remove(
                     "flush": {
                         "set": {
                             "family": "inet",
-                            "table": "hostfw",
+                            "table": "blocklist",
                             "name": "blocklist6",
                         }
                     }
@@ -120,7 +126,7 @@ def test_add_update_and_remove(
                     "add": {
                         "element": {
                             "family": "inet",
-                            "table": "hostfw",
+                            "table": "blocklist",
                             "name": "blocklist6",
                             "elem": [{"elem": {"val": "2001:db8::1"}}],
                         }
@@ -202,15 +208,15 @@ def test_query_and_list(
         "2001:db8::1/128 is not in allowlist",
         "2001:db8::1/128 is in blocklist",
     ]
-    assert [args[5:8] for args, _ in calls[1:]] == [
-        ["allowlist6", "{", "2001:db8::1"],
-        ["blocklist6", "{", "2001:db8::1"],
+    assert [args[4:8] for args, _ in calls[1:]] == [
+        ["blocklist", "allowlist6", "{", "2001:db8::1"],
+        ["blocklist", "blocklist6", "{", "2001:db8::1"],
     ]
     calls.clear()
     for flag, options in [("-l", ["--reversedns"]), ("-nl", [])]:
         assert invoke(flag) == 0
         assert [args[1:] for args, _ in calls] == [
-            [*options, "list", "set", "inet", "hostfw", name]
+            [*options, "list", "set", "inet", "blocklist", name]
             for name in ("allowlist4", "allowlist6", "blocklist4", "blocklist6")
         ]
         calls.clear()
@@ -255,7 +261,7 @@ def test_reports_when_blocklist_is_not_loaded(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Do not save a ban when the firewall only runs the baseline policy."""
+    """Do not save a ban when only Fail2Ban uses the dedicated table."""
     invoke, calls = ban
     (tmp_path / "baseline").touch()
     assert invoke("102.0.2.1") == 1

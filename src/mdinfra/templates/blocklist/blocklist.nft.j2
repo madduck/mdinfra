@@ -1,5 +1,7 @@
-table inet {{ table_name }} {
-{% for version, keyword, loopback in [(4, "ip", "127.0.0.0/8"), (6, "ip6", "::1")] %}
+{% set families = [(4, "ip", "127.0.0.0/8"), (6, "ip6", "::1")] %}
+{% set hooks = ["input", "forward"] %}
+table inet {{ blocklist_table }} {
+{% for version, keyword, _ in families %}
     set blocklist{{ version }} {
         typeof {{ keyword }} saddr
         flags interval,timeout
@@ -9,7 +11,6 @@ table inet {{ table_name }} {
         typeof {{ keyword }} saddr
         flags interval,timeout
         counter
-        elements = { {{ loopback }} comment "Loopback" }
     }
 
 {% for list, timeout in [("blocklist", "5m"), ("allowlist", "5s")] %}
@@ -22,13 +23,35 @@ table inet {{ table_name }} {
 
 {% endfor %}
 {% endfor %}
+    chain block_policy {}
+    chain blocklist_allowed {}
+{% for hook in hooks %}
+    chain blocklist_{{ hook }} {
+        type filter hook {{ hook }} priority filter - 2; policy accept;
+    }
+{% endfor %}
+}
+
+# Replace only this deploy's rules. Fail2Ban shares the table and can already
+# have a jump to block_policy, so keep that chain and replace its contents.
+flush chain inet {{ blocklist_table }} block_policy
+flush chain inet {{ blocklist_table }} blocklist_allowed
+{% for hook in hooks %}
+flush chain inet {{ blocklist_table }} blocklist_{{ hook }}
+{% endfor %}
+{% for version, _, loopback in families %}
+flush set inet {{ blocklist_table }} allowlist{{ version }}
+add element inet {{ blocklist_table }} allowlist{{ version }} { {{ loopback }} comment "Loopback" }
+{% endfor %}
+
+table inet {{ blocklist_table }} {
     chain blocklist_allowed {
         ip saddr != @allowlist_loglimit4 update @allowlist_loglimit4 { ip saddr } log prefix "[block- & allowlisted] "
         ip6 saddr != @allowlist_loglimit6 update @allowlist_loglimit6 { ip6 saddr } log prefix "[block- & allowlisted] "
         return
     }
 
-    chain blocklist_policy {
+    chain block_policy {
         ip saddr @allowlist4 goto blocklist_allowed
         ip6 saddr @allowlist6 goto blocklist_allowed
         ip saddr != @blocklist_loglimit4 update @blocklist_loglimit4 { ip saddr } log prefix "[blocklisted] "
@@ -36,10 +59,10 @@ table inet {{ table_name }} {
         drop
     }
 
-{% for chain in ["input_pre", "forward_pre"] %}
-    chain {{ chain }} {
-        ip saddr @blocklist4 jump blocklist_policy
-        ip6 saddr @blocklist6 jump blocklist_policy
+{% for hook in hooks %}
+    chain blocklist_{{ hook }} {
+        ip saddr @blocklist4 jump block_policy
+        ip6 saddr @blocklist6 jump block_policy
     }
 {% endfor %}
 }

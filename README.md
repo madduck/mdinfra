@@ -760,7 +760,9 @@ with Firewall(
 
 Call `blocklist.ensure()` with an open firewall context. The deploy registers
 `/etc/nftables/include.d/05-blocklist.nft` and installs `/usr/local/sbin/ban`.
-The baseline policy does not load the blocklist.
+The fragment defines `inet blocklist`, separate from the host firewall table.
+Use a different name for the host firewall table. The baseline policy does not
+load the blocklist.
 
 ```python
 from mdinfra.contexts.firewall import Firewall
@@ -793,10 +795,14 @@ add the same address or network again. Use `--list` without `-n` to request
 names through reverse DNS. See [`ban(8)`](docs/ban.8) for command options.
 
 `ban` saves entries under `/var/lib/mdinfra/blocklist`. The firewall restores
-unexpired entries after a successful policy load, including at boot. Bans do not
-apply between the load and restoration. Use `ban` rather than direct `nft`
-commands to edit the blocklist sets. A `ban` update or a firewall reload
-replaces entries that you add directly to those sets.
+unexpired entries after a successful policy load, including at boot. After a
+full ruleset load, bans do not apply until the recovery command runs. Use `ban`
+to edit the blocklist sets. A `ban` update or firewall reload replaces entries
+that you add directly to these sets.
+
+A managed load replaces the blocklist deploy’s rules and preserves Fail2Ban’s
+chains and sets in `inet blocklist`. If the complete policy omits the fragment,
+a managed load leaves the live `inet blocklist` table in place.
 
 ### Mosh
 
@@ -874,9 +880,10 @@ does not grant other Fail2Ban commands.
 
 Fail2Ban sends TCP traffic from banned addresses to `block_policy` in the
 `inet blocklist` table. If that chain does not exist when Fail2Ban adds a ban,
-Fail2Ban creates it with one `drop` rule. If the chain already exists, Fail2Ban
-uses it as is. When a jail stops, Fail2Ban removes its bans but leaves the chain
-and table in place.
+Fail2Ban creates it with one `drop` rule. If you also use the `blocklist`
+deploy, Fail2Ban uses its allowlist and logging rules through `block_policy`.
+When a jail stops, Fail2Ban removes its bans but leaves the chain and table in
+place.
 
 After the host firewall reloads its own table, the callback reloads Fail2Ban. If
 the firewall flushes all tables, the callback restarts the jails and leaves the

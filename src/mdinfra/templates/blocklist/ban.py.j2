@@ -18,7 +18,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any, NamedTuple
 
-TABLE = {{ table_name | tojson }}
+TABLE = {{ blocklist_table | tojson }}
 NFT = {{ nft_path | tojson }}
 STATE = Path({{ state_dir | tojson }})
 ENTRIES = STATE / "entries.json"
@@ -139,19 +139,19 @@ def _apply(entries: dict[str, Entry], now: float) -> None:
 
 
 def _available() -> bool:
-    table = _nft(
+    sets = _nft(
         "--json",
         "--terse",
         "list",
-        "table",
+        "sets",
         "inet",
-        TABLE,
         capture_output=True,
         check=True,
     )
     return any(
-        item.get("set", {}).get("name") == "blocklist4"
-        for item in json.loads(table.stdout)["nftables"]
+        entry["table"] == TABLE and entry["name"] == "blocklist4"
+        for item in json.loads(sets.stdout)["nftables"]
+        if (entry := item.get("set"))
     )
 
 
