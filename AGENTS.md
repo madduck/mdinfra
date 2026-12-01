@@ -57,6 +57,11 @@ If a service looks for an integration file in a fixed location, use that
 location. For example, put systemd units in `/etc/systemd/system` and libvirt
 hooks in `/etc/libvirt/hooks`.
 
+If a deploy places files in a directory that another deploy manages, manage only
+those files. Never create or modify the directory, even indirectly through an
+operation that creates missing parent directories. The deploy that owns the
+directory must create it and manage its permissions and ownership.
+
 ## Setup & Build
 
 - `uv add <dependency>` to add a dependency (never `uv pip`).
