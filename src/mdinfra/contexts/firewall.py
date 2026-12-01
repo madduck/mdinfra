@@ -39,11 +39,12 @@ class Firewall(DeployContext[ManagedFile]):
     ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
     only with the complete policy. The live policy stays in place until the
     complete policy applies successfully. The context owns the nftables
-    systemd drop-in directory and installs registered drop-ins. Pyinfra skips
-    policy application if the verified snapshot is already active. The
-    service loads the last accepted complete policy, or the baseline if none
-    exists. Pyinfra logs finalisation under ``nftables``. Hosts share one
-    complete-policy write operation, with per-host file lists and per-file diffs.
+    systemd drop-in directory and installs registered drop-ins. Pyinfra reports
+    no changes if the verified policy matches the snapshot already active on
+    this boot. The service starts from the last accepted complete policy, or
+    the baseline if none exists. A service reload validates and applies the
+    policy from disk. Pyinfra logs finalisation under ``nftables``. Hosts share
+    one complete-policy write operation with per-host file lists and diffs.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.

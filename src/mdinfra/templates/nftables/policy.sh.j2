@@ -69,9 +69,11 @@ case "$1" in
             printf '%s\n' policy-current
         fi
         ;;
-    publish)
+    publish|reload)
         stage
-        if is_active && diff -qr -- "$current" "$candidate" >/dev/null; then
+        # An explicit reload must also repair changes to the live rules.
+        if [ "$1" = publish ] && is_active &&
+            diff -qr -- "$current" "$candidate" >/dev/null; then
             exit 0
         fi
         (cd "$candidate" && "$nft" -f ruleset.nft)

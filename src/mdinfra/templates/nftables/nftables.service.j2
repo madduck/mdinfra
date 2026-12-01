@@ -3,8 +3,9 @@
 
     This unit loads the ruleset before the network comes up. It replaces the
     managed tables in one nftables transaction. On boot it loads the last
-    published snapshot or the baseline if there is none. Stopping the unit
-    clears the runtime marker but leaves protection active.
+    published snapshot or the baseline if there is none. Reloading validates
+    and applies a new snapshot from disk. Stopping the unit clears the runtime
+    marker but leaves protection active.
 #}
 [Unit]
 Description=nftables manager
@@ -22,7 +23,7 @@ ProtectHome=true
 ProtectSystem=full
 RuntimeDirectory={{ runtime_directory }}
 ExecStart={{ policy_tool }} start
-ExecReload={{ policy_tool }} load
+ExecReload={{ policy_tool }} reload
 
 [Install]
 WantedBy=sysinit.target

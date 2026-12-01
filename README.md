@@ -636,16 +636,25 @@ If the policy needs a load, the deploy copies it to a private snapshot under
 the policy in one nftables transaction. After a successful load, it points
 `/var/lib/mdinfra/nftables/current` to that snapshot.
 
-The comparison does not detect edits to live rules or extra tables. To restore
-the accepted policy after a manual change, run
-`systemctl reload nftables.service`.
-
 If a service operation fails, even with `_ignore_errors`, the deploy does not
-apply the policy. If validation or the nftables load fails, the live policy and
-the last accepted snapshot stay in place. On reboot, the service loads the last
-accepted snapshot, or the baseline if none exists. A Python exception in the
-context body prevents finalisation. It does not undo previously scheduled
-operations.
+apply the policy. A Python exception in the context body prevents finalisation.
+It does not undo previously scheduled operations.
+
+#### Reload the firewall
+
+Do not reload during a deploy. If a deploy fails, finish a successful deploy
+before reloading. The files on disk can contain only part of the intended
+policy, and `nft --check` can still accept them.
+
+After you edit local rules, run `sudo systemctl reload nftables.service`. The
+service validates and applies a copy of the complete policy from
+`/etc/nftables`, even if the files have not changed. If validation or the
+nftables load fails, the live policy and the last accepted snapshot stay in
+place.
+
+To restore the last accepted snapshot without applying edits on disk, run
+`sudo systemctl restart nftables.service`. On restart or reboot, the service
+loads the accepted snapshot, or the baseline if none exists.
 
 Use `./` include paths relative to the policy root. Keep included files under
 `local.d` or `include.d` so the snapshot captures them. An absolute include can

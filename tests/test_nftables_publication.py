@@ -125,11 +125,12 @@ fi
     return host
 
 
+@pytest.mark.parametrize("action", ["publish", "reload"])
 @pytest.mark.parametrize(
     "bad_rule,status", [("invalid syntax", 61), ("apply failure", 62)]
 )
 def test_reboot_uses_last_accepted_snapshot_after_failure(
-    policy_host: PolicyHost, bad_rule: str, status: int
+    policy_host: PolicyHost, action: str, bad_rule: str, status: int
 ) -> None:
     """Leave the live policy and the last accepted snapshot in place on failure."""
     host = policy_host
@@ -141,7 +142,7 @@ def test_reboot_uses_last_accepted_snapshot_after_failure(
 
     host.set_rule(bad_rule)
     assert host.run("check-current") == ""
-    host.run("publish", status=status)
+    host.run(action, status=status)
     assert host.applied() == original
     assert host.current.readlink() == accepted
     assert set(accepted.parent.glob("policy.*")) == {accepted}
@@ -185,6 +186,39 @@ def test_unchanged_policy_is_verified_without_reloading(
     assert host.applied() == "runtime state\n"
     assert host.current.readlink() == accepted
     assert set(accepted.parent.glob("policy.*")) == {accepted}
+
+
+def test_reload_accepts_local_edits_for_next_boot(policy_host: PolicyHost) -> None:
+    """Apply local edits and use the accepted copy on the next boot."""
+    host = policy_host
+    host.run("publish")
+    host.set_rule("new local rule")
+    host.run("reload")
+    assert "new local rule" in host.applied()
+
+    host.set_rule("unaccepted local rule")
+    host.reboot()
+    assert "new local rule" in host.applied()
+    assert "unaccepted local rule" not in host.applied()
+
+
+def test_reload_repairs_live_rules_even_if_files_are_unchanged(
+    policy_host: PolicyHost,
+) -> None:
+    """Validate and load exactly once even when the draft matches the snapshot."""
+    host = policy_host
+    host.run("publish")
+    original = host.applied()
+    (host.root / "applied").write_text("manual live edit\n", encoding="utf-8")
+    calls = host.root / "calls"
+    calls.unlink()
+
+    host.run("reload")
+    assert host.applied() == original
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        "--check -f ruleset.nft",
+        "-f ruleset.nft",
+    ]
 
 
 def test_matching_snapshot_must_pass_validation(policy_host: PolicyHost) -> None:

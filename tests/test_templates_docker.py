@@ -64,7 +64,7 @@ def test_nftables_reload_queues_docker_recovery_after_success(
 
     assert _run(reload).returncode == load_status
     calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-    assert calls == ["policy load"] + (
+    assert calls == ["policy reload"] + (
         ["systemctl --no-block reload-or-restart docker-nftables-recover.service"]
         if load_status == 0
         else []
