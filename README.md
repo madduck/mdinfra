@@ -903,8 +903,19 @@ daemon running. The jails restore active bans from the Fail2Ban database.
 
 ### Docker
 
-`docker.ensure()` installs the `docker.io` and `docker-compose` packages. Pass
-an open `Firewall` context to integrate Docker with the host firewall:
+`docker.ensure()` installs the `docker.io` and `docker-compose` packages. Use a
+Docker Engine package that supports the `firewall-backend` option.
+
+The deploy sets `iptables` and `ip6tables` to `false`, `ipv6` to `true`, and
+`firewall-backend` to `nftables` in `/etc/docker/daemon.json`. It keeps all
+other settings. Docker reads these settings when it starts.
+
+Docker does not create its own firewall rules with these settings. The host
+firewall must supply any rules that containers need for isolation, network
+address translation (NAT), and access to published ports.
+
+To allow traffic to and from Docker bridges in the host firewall, pass an open
+`Firewall` context:
 
 ```python
 from mdinfra.contexts.firewall import Firewall
@@ -918,21 +929,18 @@ The integration queries the local Docker daemon for bridge networks. A bridge
 connects containers to the host network. The `docker-ifaces` set includes the
 default bridge and custom bridges, such as those that Compose creates. The host
 firewall allows containers on those bridges to connect to host services. It also
-accepts forwarded traffic to or from the bridges in its own table. Docker's
-forwarding rules can still drop that traffic.
+accepts forwarded traffic to or from the bridges in its own table.
 
 The `docker-nftables-sync.service` unit updates the set when Docker creates or
 removes a bridge network. The unit runs
 `/usr/local/libexec/mdinfra/docker/sync-nftables` and keeps its lock file in
 `/run/mdinfra/docker`.
 
-After a policy load, `mdinfra-nftables-reload-docker.service` runs the Docker
-callback. If Docker is running, the callback asks the bridge sync unit to
-restore the set. The default, `enforce_entire_ruleset=False`, preserves Docker’s
-rules. If you set `enforce_entire_ruleset=True`, nftables deletes Docker’s rules
-when it loads the policy. The callback restarts Docker if it is running so that
-it can rebuild its rules before bridge sync. The restart can interrupt running
-containers. Omit `firewall` to install only the packages.
+After a policy load, `mdinfra-nftables-reload-docker.service` asks the bridge
+sync unit to restore the set if Docker is running. If you set
+`enforce_entire_ruleset=True`, the callback restarts Docker before it restores
+the set. The restart can interrupt running containers. Omit `firewall` to skip
+host firewall integration.
 
 ### libvirt daemon
 

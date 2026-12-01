@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from gettext import gettext as _
+from io import StringIO
 from shlex import quote
 from typing import TYPE_CHECKING
 
 from pyinfra.api.deploy import deploy
+from pyinfra.api.operation import operation
+from pyinfra.context import host
+from pyinfra.facts.files import File, FileContents
 from pyinfra.operations import apt, files
 
 from ..constants import LIBEXEC_PATH, RUNTIME_PATH
@@ -15,8 +20,19 @@ from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from pyinfra.api.command import PyinfraCommand
+
     from ..contexts.firewall import Firewall
 
+_DAEMON_CONFIG = "/etc/docker/daemon.json"
+_DAEMON_SETTINGS = {
+    "iptables": False,
+    "ip6tables": False,
+    "ipv6": True,
+    "firewall-backend": "nftables",
+}
 _SYNC_UNIT = "docker-nftables-sync.service"
 _UNIT_DIR = "/etc/systemd/system"
 _LIBEXEC = LIBEXEC_PATH / "docker"
@@ -27,15 +43,18 @@ _RUNTIME = RUNTIME_PATH / "docker"
 
 @deploy("docker")
 def ensure(firewall: Firewall | None = None) -> None:
-    """Install Docker Engine and Compose and optionally allow Docker bridges.
+    """Install and configure Docker Engine and Compose.
 
-    The host firewall accepts bridge input and delegates forwarding to Docker.
-    The integration discovers bridge names from the local daemon and restores
-    the interface set through a firewall reload callback. If nftables flushes the whole
-    ruleset, restart Docker when it is running so it recreates its own tables.
+    Enable IPv6, select the nftables backend, and disable Docker's own firewall
+    rules. Keep other settings in daemon.json. The Docker Engine must support the
+    nftables backend.
+
+    The optional host firewall integration discovers Docker bridge names and
+    restores the interface set after a firewall load. After a full ruleset
+    flush, the callback restarts Docker if it is running.
 
     Args:
-        firewall: Open firewall context. If omitted, only install the packages.
+        firewall: Open firewall context. If omitted, skip host firewall integration.
     """
     if firewall is not None:
         firewall.register_fragment(
@@ -47,8 +66,45 @@ def ensure(firewall: Firewall | None = None) -> None:
         packages=["docker-compose", "docker.io"],
         _sudo=True,
     )
+    _configure_daemon(name=_("Configure the Docker daemon"), _sudo=True)
     if firewall is not None:
         _install_firewall_integration(firewall)
+
+
+@operation(is_idempotent=True)
+def _configure_daemon() -> Generator[PyinfraCommand]:
+    lines: list[str] | None = host.get_fact(FileContents, path=_DAEMON_CONFIG)
+    if lines is None:
+        # FileContents also returns None if reading an existing file fails.
+        if host.get_fact(File, path=_DAEMON_CONFIG) is not None:
+            raise ValueError(
+                _("Could not read {path} as JSON.").format(path=_DAEMON_CONFIG)
+            )
+        config: object = {}
+    else:
+        try:
+            config = json.loads("\n".join(lines))
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                _("Invalid JSON in {path}: {error}").format(
+                    path=_DAEMON_CONFIG, error=error
+                )
+            ) from error
+    if not isinstance(config, dict):
+        raise ValueError(
+            _("Expected a JSON object in {path}.").format(path=_DAEMON_CONFIG)
+        )
+
+    if all(
+        type(config.get(key)) is type(value) and config[key] == value
+        for key, value in _DAEMON_SETTINGS.items()
+    ):
+        return
+    config.update(_DAEMON_SETTINGS)
+    yield from files.put._inner(
+        src=StringIO(json.dumps(config, indent=2, ensure_ascii=False) + "\n"),
+        dest=_DAEMON_CONFIG,
+    )
 
 
 def _install_firewall_integration(firewall: Firewall) -> None:
