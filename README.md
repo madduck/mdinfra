@@ -871,11 +871,15 @@ to list jails, `f2b get sshd banned` to list banned SSH addresses, or
 allows status and ban queries and the removal of bans without a password. It
 does not grant other Fail2Ban commands.
 
-Fail2Ban blocks traffic to TCP ports in its own nftables table. The table name
-adds `-fail2ban` to the host firewall table name. After the host firewall
-reloads its own table, the callback reloads the running Fail2Ban daemon. If the
-firewall flushes all tables, the callback restarts the jails and leaves the
-daemon running. The jails then restore active bans from the Fail2Ban database.
+Fail2Ban sends TCP traffic from banned addresses to `block_policy` in the
+`inet blocklist` table. If that chain does not exist when Fail2Ban adds a ban,
+Fail2Ban creates it with one `drop` rule. If the chain already exists, Fail2Ban
+uses it as is. When a jail stops, Fail2Ban removes its bans but leaves the chain
+and table in place.
+
+After the host firewall reloads its own table, the callback reloads Fail2Ban. If
+the firewall flushes all tables, the callback restarts the jails and leaves the
+daemon running. The jails restore active bans from the Fail2Ban database.
 
 ### Docker
 

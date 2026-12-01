@@ -73,9 +73,13 @@ def test_installs_fail2ban(
         in sudo_policy
     )
     assert "%f2badmin LOCALHOST = (root) NOPASSWD: FAIL2BAN_CLIENT" in sudo_policy
-    assert "table = host_filter-fail2ban\n" in uploaded[_ACTION]
-    assert "blocktype = counter drop\n" in uploaded[_ACTION]
-    assert "flags timeout" in uploaded[_ACTION]
+    action = uploaded[_ACTION]
+    assert "table = blocklist\n" in action
+    assert "blocktype = counter goto block_policy\n" in action
+    assert "flags timeout" in action
+    assert "create chain <table_family> <table> block_policy" in action
+    assert "add rule <table_family> <table> block_policy drop" in action
+    assert "<_nft_shutdown_table>" not in action
     assert "logtarget = SYSOUT\n" in uploaded[_LOGGING]
     for jail, threshold, window, duration in (
         ("sshd", 5, "1h", "1h"),

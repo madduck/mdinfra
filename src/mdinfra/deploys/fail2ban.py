@@ -28,8 +28,9 @@ _RESTORE = _LIBEXEC / "restore-nftables"
 def ensure(*, firewall: Firewall, sudoers: Sudoers) -> None:
     """Install and enable Fail2Ban for SSH failures and repeated bans.
 
-    Fail2Ban owns a separate nftables table. A full firewall load restarts
-    the jails so they restore active bans from the Fail2Ban database.
+    Fail2Ban sends banned traffic to ``block_policy`` in ``inet blocklist``.
+    It creates a default drop rule if the chain does not exist. A full firewall
+    load restarts the jails so they restore active bans from the database.
 
     Args:
         firewall: Open firewall context that runs the recovery command.
@@ -61,30 +62,21 @@ def ensure(*, firewall: Firewall, sudoers: Sudoers) -> None:
     )
     configuration = write_files(
         name=_("Write the Fail2Ban configuration"),
-        managed_files=(
+        managed_files=tuple(
             ManagedFile(
-                f"{_CONFIG}/action.d/nftables-common.local",
-                "fail2ban/nftables-common.local.j2",
-                firewall.template_context,
+                f"{_CONFIG}/{path}",
+                f"fail2ban/{template}.j2",
+                {},
                 "0644",
                 "root",
                 "root",
-            ),
-            *(
-                ManagedFile(
-                    f"{_CONFIG}/{path}",
-                    f"fail2ban/{template}.j2",
-                    {},
-                    "0644",
-                    "root",
-                    "root",
-                )
-                for path, template in (
-                    ("fail2ban.d/50-mdinfra.conf", "logging.conf"),
-                    ("jail.d/recidive.conf", "recidive.conf"),
-                    ("jail.d/sshd.conf", "sshd.conf"),
-                )
-            ),
+            )
+            for path, template in (
+                ("action.d/nftables-common.local", "nftables-common.local"),
+                ("fail2ban.d/50-mdinfra.conf", "logging.conf"),
+                ("jail.d/recidive.conf", "recidive.conf"),
+                ("jail.d/sshd.conf", "sshd.conf"),
+            )
         ),
         _sudo=True,
     )
