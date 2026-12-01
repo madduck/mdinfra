@@ -32,6 +32,8 @@ def test_cli_orders_heterogeneous_hosts(
         "    else:\n"
         "        mosh.ensure(firewall=firewall)\n"
         "        libvirt.ensure_daemon({}, firewall=firewall)\n"
+        '        if host.name.endswith("four"):\n'
+        "            docker.ensure(firewall=firewall)\n"
         'server.shell(name="Run after the context", commands="true")\n'
     )
     if nested:
@@ -42,7 +44,7 @@ def test_cli_orders_heterogeneous_hosts(
         "from pyinfra.api.deploy import deploy\n"
         "from pyinfra.operations import server\n"
         "from mdinfra.contexts.firewall import Firewall\n"
-        "from mdinfra.deploys import mosh, syncthing, libvirt\n" + body,
+        "from mdinfra.deploys import docker, libvirt, mosh, syncthing\n" + body,
         encoding="utf-8",
     )
     command = [
@@ -92,6 +94,22 @@ def test_cli_orders_heterogeneous_hosts(
         ("21-mosh.nft", {"two", "four"}),
     ):
         assert {host for host, path in created if path == filename} == hosts
+    drop_in_dir = "/etc/systemd/system/nftables.service.d"
+    create_dir = f"{prefix}Ensure {drop_in_dir} exists"
+    directory_operations = re.findall(
+        rf"Adding operation, \{{'([^']*Ensure {re.escape(drop_in_dir)} exists)'\}}",
+        output,
+    )
+    assert directory_operations == [create_dir, create_dir]
+    for filename, hosts in (
+        ("run-before-libvirtd.conf", {"two", "four"}),
+        ("docker-nftables-sync.conf", {"four"}),
+    ):
+        created = re.findall(
+            rf"\[@fake/(\w+)\] +Will create {re.escape(drop_in_dir)}/{filename}",
+            output,
+        )
+        assert set(created) == hosts
     if not dry:
         operations = re.findall(r"--> Starting operation: ([^\n]*)", output)
         names = [name.strip() for name in operations]
@@ -102,6 +120,9 @@ def test_cli_orders_heterogeneous_hosts(
         assert not any("Write /etc/nftables/ruleset.nft" in name for name in names)
         assert (
             names.index(f"{outer}mosh | Install mosh")
+            < names.index(create_dir)
+            < names.index(f"{prefix}Write the firewall unit and drop-ins")
+            < names.index(f"{prefix}Load the firewall unit")
             < names.index(write)
             < names.index(apply)
             < names.index(f"{prefix}Ensure the firewall service is running")

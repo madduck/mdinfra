@@ -22,11 +22,13 @@ from ..nftables import (
     policy_file,
     port_range,
 )
-from ..operations.files import write_files, write_template
+from ..operations.files import ensure_directory, write_files, write_template
 from ..operations.nftables import install_support, no_failed_operations, remove_stale
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 from ._base import DeployContext
+
+_SERVICE_DROP_IN_DIR = f"/etc/systemd/system/{SERVICE_NAME}.d"
 
 
 class Firewall(DeployContext[ManagedFile]):
@@ -36,8 +38,9 @@ class Firewall(DeployContext[ManagedFile]):
     passed explicitly, not read from inventory data. The context owns every
     ``*.nft`` file in ``include.d``. Local rules belong in ``local.d`` and load
     only with the complete policy. The live policy stays in place until the
-    complete policy applies successfully. Pyinfra reports no changes if the
-    verified policy matches the snapshot already active on this boot. The
+    complete policy applies successfully. The context owns the nftables
+    systemd drop-in directory and installs registered drop-ins. Pyinfra skips
+    policy application if the verified snapshot is already active. The
     service loads the last accepted complete policy, or the baseline if none
     exists. Pyinfra logs finalisation under ``nftables``. Hosts share one
     complete-policy write operation, with per-host file lists and per-file diffs.
@@ -53,6 +56,7 @@ class Firewall(DeployContext[ManagedFile]):
         """Initialise an empty plan from explicit firewall settings."""
         super().__init__()
         self._config = NftablesConfig.from_host_data(nftables or {})
+        self._service_drop_ins: dict[str, ManagedFile] = {}
         self._after_apply: dict[str, Callable[[Callable[[], bool]], None]] = {}
 
     def allow_port(
@@ -146,6 +150,41 @@ class Firewall(DeployContext[ManagedFile]):
         # The priority prefix is ordering metadata, not part of the identity.
         self._register(filename[3:], managed)
 
+    def register_service_drop_in(
+        self, filename: str, *, template: str, context: Mapping[str, Any]
+    ) -> None:
+        """Register a drop-in for ``nftables.service``.
+
+        The firewall context creates the directory and installs the file before
+        it reloads systemd or applies the firewall policy.
+
+        Args:
+            filename: A filename ending in ``.conf``, without directory components.
+            template: Template path relative to the template loader's root.
+            context: Template variables for this drop-in.
+
+        Raises:
+            RuntimeError: If the context is not open on this host.
+            ValueError: If the filename is invalid or the registration conflicts.
+        """
+        self._require_open()
+        if "/" in filename or not filename.endswith(".conf"):
+            raise ValueError(_("Use a .conf filename without directory components"))
+        managed = ManagedFile(
+            f"{_SERVICE_DROP_IN_DIR}/{filename}",
+            template,
+            context,
+            "0644",
+            "root",
+            "root",
+        )
+        if self._service_drop_ins.setdefault(filename, managed) != managed:
+            raise ValueError(
+                _("The firewall drop-in has conflicting uses: {name!r}").format(
+                    name=filename
+                )
+            )
+
     def after_apply(
         self, name: str, callback: Callable[[Callable[[], bool]], None]
     ) -> None:
@@ -196,8 +235,20 @@ class Firewall(DeployContext[ManagedFile]):
         install_support()
         write_template(baseline, sudo=True, trim=True)
         write_template(helper, sudo=True, trim=True)
-        unit = write_template(unit_file, sudo=True, trim=True)
-        reload_if_changed(unit, name="Load the firewall unit")
+        if self._service_drop_ins:
+            ensure_directory(_SERVICE_DROP_IN_DIR)
+
+        def get_unit_files() -> tuple[ManagedFile, ...]:
+            # Keep the operation hash shared across hosts with different drop-ins.
+            return (unit_file, *self._service_drop_ins.values())
+
+        units = write_files(
+            name=_("Write the firewall unit and drop-ins"),
+            managed_files=get_unit_files,
+            trim=True,
+            _sudo=True,
+        )
+        reload_if_changed(units, name="Load the firewall unit")
         write_files(
             name=_("Write the complete firewall configuration"),
             managed_files=get_managed_files,

@@ -99,6 +99,10 @@ def test_extension_conflicts_and_lifecycle(
         firewall.register_fragment("early", template=extension_template)
     with pytest.raises(RuntimeError, match="closed"):
         firewall.after_apply("early", restore)
+    with pytest.raises(RuntimeError, match="closed"):
+        firewall.register_service_drop_in(
+            "early.conf", template="unused.j2", context={}
+        )
 
     def deploy() -> None:
         with firewall:
@@ -129,6 +133,23 @@ def test_extension_conflicts_and_lifecycle(
             firewall.after_apply("extension/restore", restore)
             with pytest.raises(ValueError, match="conflicting"):
                 firewall.after_apply("extension/restore", other_restore)
+            for filename in ("../extension.conf", "extension.txt"):
+                with pytest.raises(ValueError, match="filename"):
+                    firewall.register_service_drop_in(
+                        filename, template="unused.j2", context={}
+                    )
+            for _ in range(2):
+                firewall.register_service_drop_in(
+                    "extension.conf",
+                    template="docker/sync-wanted.conf.j2",
+                    context={"full_flush": False},
+                )
+            with pytest.raises(ValueError, match="conflicting"):
+                firewall.register_service_drop_in(
+                    "extension.conf",
+                    template="docker/sync-wanted.conf.j2",
+                    context={"full_flush": True},
+                )
         with pytest.raises(RuntimeError, match="closed"):
             firewall.after_apply("late", restore)
 

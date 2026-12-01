@@ -45,14 +45,14 @@ def fake_state(
     }
     for path, content in (contents or {}).items():
         checksum = hashlib.sha1(content.encode(), usedforsecurity=False).hexdigest()
-        responses[f"sha1sum < {path}"] = f"{checksum}  -"
-        if path.endswith(".service"):
+        responses[re.compile(rf"sha1sum < {re.escape(path)}(?: |$)")] = f"{checksum}  -"
+        if path.startswith("/etc/systemd/system/"):
             group, mode = "root", "-rw-r--r--"
         elif path.startswith("/usr/local/libexec/mdinfra/"):
             group, mode = "root", "-rwxr-xr-x"
         else:
             group, mode = "adm", "-rw-rw----"
-        responses[re.compile(rf"stat .*{re.escape(path)}")] = (
+        responses[re.compile(rf"stat .*{re.escape(path)}(?: |$)")] = (
             f"user=root group={group} mode={mode} "
             f"atime=0 mtime=0 ctime=0 size={len(content.encode())} '{path}'"
         )

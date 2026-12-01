@@ -6,7 +6,6 @@ from shlex import quote
 from typing import TYPE_CHECKING, Any
 
 from pyinfra.api.deploy import deploy
-from pyinfra.api.operation import OperationMeta
 from pyinfra.context import host
 from pyinfra.facts.files import File
 from pyinfra.operations import apt, files, server, systemd
@@ -37,12 +36,13 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
 
     Install the network and nwfilter drivers and select their nftables backend.
     This deployment owns host-firewall rules, runtime membership hooks, and
-    bridge restoration. The firewall context applies the rules and schedules
-    restoration after successful application. When the firewall enforces the
-    entire ruleset, the restoration service restarts ``libvirtd.service`` before
-    restoring bridge membership. A daemon reload preserves libvirt's cached
-    global-chain state and cannot rebuild deleted tables. Recovery also runs
-    after nftables starts, restarts, or reloads. Guest networks are not restarted.
+    bridge restoration. The firewall context installs the nftables drop-in,
+    applies the rules, and schedules restoration after successful application.
+    When the firewall enforces the entire ruleset, the restoration service
+    restarts ``libvirtd.service`` before restoring bridge membership. A daemon
+    reload preserves libvirt's cached global-chain state and cannot rebuild
+    deleted tables. Recovery also runs after nftables starts, restarts, or
+    reloads. Guest networks are not restarted.
 
     Link ``/etc/libvirt/hooks/network`` to the generic dispatcher. Fail rather
     than replace an existing non-link. The dispatcher runs network hook helpers.
@@ -177,8 +177,7 @@ def ensure_daemon(libvirt: dict[str, Any], firewall: Firewall | None = None) -> 
 
 
 def _install_firewall_integration(firewall: Firewall) -> None:
-    for path in ("/etc/systemd/system/nftables.service.d", str(_LIBEXEC)):
-        ensure_directory(path)
+    ensure_directory(str(_LIBEXEC))
     context = {
         **firewall.template_context,
         "enforce_entire_ruleset": firewall.enforce_entire_ruleset,
@@ -186,44 +185,44 @@ def _install_firewall_integration(firewall: Firewall) -> None:
         "nft_hook": quote(f"{_HOOK_DIR}/network.d/integration-with-nft"),
         "restore_tool": _RESTORE_TOOL,
     }
-    units: list[OperationMeta] = []
-    for template, path, mode, insert_after_line in (
+    firewall.register_service_drop_in(
+        "run-before-libvirtd.conf",
+        template="libvirt/run-before-libvirtd.conf.j2",
+        context=context,
+    )
+    for template, path in (
         (
             "integration-with-nft.sh.j2",
             f"{_HOOK_DIR}/network.d/integration-with-nft",
-            "0755",
-            1,
         ),
-        ("restore-nftables.sh.j2", str(_RESTORE_TOOL), "0755", 1),
-        (
-            "libvirt-nftables-restore.service.j2",
-            "/etc/systemd/system/libvirt-nftables-restore.service",
-            "0644",
-            0,
-        ),
-        (
-            "run-before-libvirtd.conf.j2",
-            "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
-            "0644",
-            0,
-        ),
+        ("restore-nftables.sh.j2", str(_RESTORE_TOOL)),
     ):
-        result = write_template(
+        write_template(
             ManagedFile(
                 path,
                 f"libvirt/{template}",
                 context,
-                mode,
+                "0755",
                 "root",
                 "root",
-                insert_after_line=insert_after_line,
+                insert_after_line=1,
             ),
             sudo=True,
             trim=True,
         )
-        if path.endswith((".service", ".conf")):
-            units.append(result)
-    reload_if_changed(*units, name="Load the libvirt firewall integration units")
+    unit = write_template(
+        ManagedFile(
+            "/etc/systemd/system/libvirt-nftables-restore.service",
+            "libvirt/libvirt-nftables-restore.service.j2",
+            context,
+            "0644",
+            "root",
+            "root",
+        ),
+        sudo=True,
+        trim=True,
+    )
+    reload_if_changed(unit, name="Load the libvirt firewall restoration unit")
 
 
 def _restore_bridges(policy_loaded: Callable[[], bool]) -> None:

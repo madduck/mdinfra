@@ -69,8 +69,9 @@ def test_unchanged_files_only_publish_if_needed(
     assert ("No changes" if current else "Success") in info[start + 1]
 
 
-def test_batch_writes_only_a_changed_last_file() -> None:
-    """A change after matching fragments still uploads with the right metadata."""
+@pytest.mark.parametrize("unit_drop_in", [False, True])
+def test_batch_writes_only_a_changed_last_file(unit_drop_in: bool) -> None:
+    """Write just the changed file and reload systemd only for a unit change."""
     uploaded: dict[str, str] = {}
     original = FakeConnector.put_file
 
@@ -83,25 +84,35 @@ def test_batch_writes_only_a_changed_last_file() -> None:
     def deploy() -> None:
         with Firewall() as firewall:
             firewall.allow_port("web", port=443, protocol="tcp")
+            firewall.register_service_drop_in(
+                "docker-nftables-sync.conf",
+                template="docker/sync-wanted.conf.j2",
+                context={"full_flush": False},
+            )
 
     with patch.object(FakeConnector, "put_file", upload):
         first = _state()
         add_deploy(first, deploy)
         run_ops(first)
-        path = "/etc/nftables/ruleset.nft"
+        path = (
+            "/etc/systemd/system/nftables.service.d/docker-nftables-sync.conf"
+            if unit_drop_in
+            else "/etc/nftables/ruleset.nft"
+        )
         expected = uploaded[path]
         contents = uploaded.copy()
-        contents[path] = "# old wrapper\n"
+        contents[path] = "# old contents\n"
         second = _state(contents=contents)
         uploaded.clear()
         add_deploy(second, deploy)
         run_ops(second)
     assert uploaded == {path: expected}
     commands = _commands(second)
-    assert f"chmod 660 {path}" in commands
-    assert f"chown root:adm {path}" in commands
+    mode, group = ("644", "root") if unit_drop_in else ("660", "adm")
+    assert f"chmod {mode} {path}" in commands
+    assert f"chown root:{group} {path}" in commands
     assert commands.count(f"{POLICY_TOOL} publish") == 1
-    assert "systemctl daemon-reload" not in commands
+    assert commands.count("systemctl daemon-reload") == int(unit_drop_in)
 
 
 def test_removes_stale_request_before_complete_application() -> None:

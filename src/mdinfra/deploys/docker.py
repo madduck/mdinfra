@@ -32,6 +32,7 @@ def ensure(firewall: Firewall | None = None) -> None:
     """Install Docker Engine and Compose and optionally allow Docker bridges.
 
     The host firewall accepts bridge input and delegates forwarding to Docker.
+    The firewall context installs Docker's drop-in for ``nftables.service``.
     The integration discovers bridge names from the local daemon and restores
     the interface set after policy application. If nftables flushes the whole
     ruleset, restart Docker when it is running so it recreates its own tables.
@@ -60,8 +61,7 @@ def ensure(firewall: Firewall | None = None) -> None:
 
 def _install_firewall_integration(firewall: Firewall) -> None:
     docker_drop_in = f"{_UNIT_DIR}/docker.service.d"
-    nftables_drop_in = f"{_UNIT_DIR}/nftables.service.d"
-    for path in (str(_LIBEXEC), docker_drop_in, nftables_drop_in):
+    for path in (str(_LIBEXEC), docker_drop_in):
         ensure_directory(path)
     write_template(
         ManagedFile(
@@ -80,26 +80,26 @@ def _install_firewall_integration(firewall: Firewall) -> None:
         sudo=True,
     )
     full_flush = firewall.enforce_entire_ruleset
+    unit_context = {
+        "sync_tool": _SYNC_TOOL,
+        "runtime_directory": _RUNTIME.relative_to("/run"),
+    }
+    firewall.register_service_drop_in(
+        "docker-nftables-sync.conf",
+        template="docker/sync-wanted.conf.j2",
+        context={**unit_context, "full_flush": full_flush},
+    )
     units = (
         (f"{_UNIT_DIR}/{_SYNC_UNIT}", f"{_SYNC_UNIT}.j2", full_flush),
         (f"{_UNIT_DIR}/{_RECOVER_UNIT}", f"{_RECOVER_UNIT}.j2", full_flush),
         (f"{docker_drop_in}/docker-nftables-sync.conf", "sync-wanted.conf.j2", False),
-        (
-            f"{nftables_drop_in}/docker-nftables-sync.conf",
-            "sync-wanted.conf.j2",
-            full_flush,
-        ),
     )
     writes = (
         write_template(
             ManagedFile(
                 path,
                 f"docker/{template}",
-                {
-                    "full_flush": flush,
-                    "sync_tool": _SYNC_TOOL,
-                    "runtime_directory": _RUNTIME.relative_to("/run"),
-                },
+                {**unit_context, "full_flush": flush},
                 "0644",
                 "root",
                 "root",

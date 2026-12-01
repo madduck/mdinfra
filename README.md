@@ -666,8 +666,11 @@ wrapper includes the baseline and the rule directories.
 
 For templates, Jinja searches `./templates` before the package templates. It
 uses the same search order for imports and includes. nftables trims whitespace
-around Jinja blocks and keeps trailing newlines. A change to the service unit
-triggers a systemd daemon reload.
+around Jinja blocks and keeps trailing newlines. The firewall context owns
+`/etc/systemd/system/nftables.service.d`. Docker and libvirt register drop-ins
+with the context. The context creates the directory if a deploy registers a
+file. It writes the drop-ins before it reloads systemd or applies the policy. A
+change to the service unit or a drop-in triggers a systemd daemon reload.
 
 ```python
 from mdinfra.contexts.firewall import Firewall
@@ -959,8 +962,9 @@ restoration service after the complete policy applies. If that recovery fails,
 run `systemctl restart libvirt-nftables-restore.service` to retry it. If the
 setting is `false`, recovery only restores bridge membership.
 
-The libvirt deployment owns this automation. The firewall unit does not refer to
-libvirt, and the firewall context only exposes the full-flush setting.
+The libvirt deployment owns the restoration service. The firewall context writes
+the drop-in registered by libvirt. The main firewall unit does not refer to
+libvirt.
 
 The restoration script connects to `network:///system` with `virsh` and reads
 live XML for each active network. It calls only `integration-with-nft` with
@@ -996,11 +1000,12 @@ This integration targets monolithic `libvirtd.service`, not modular
 restarted. Use `enforce_entire_ruleset = False` to preserve libvirt’s tables and
 avoid restarting the daemon after firewall application.
 
-The deployment reloads systemd when either integration unit changes. If libvirt
-runs when the deployment changes its backend or installs hooks, restart the
-daemon during a maintenance window to activate them. With full-ruleset
-enforcement, the restoration service restarts the daemon as part of recovery.
-Service restarts and firewall changes can interrupt guest traffic.
+The libvirt deploy reloads systemd if the restoration unit changes. The firewall
+context reloads systemd if the nftables drop-in changes. If libvirt runs when
+the deploy changes its backend or installs hooks, restart the daemon during a
+maintenance window to activate them. With full-ruleset enforcement, the
+restoration service restarts the daemon as part of recovery. Service restarts
+and firewall changes can interrupt guest traffic.
 
 ## Legalese
 
