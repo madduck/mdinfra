@@ -114,7 +114,8 @@ Set `warn_unreachable = true`.
 
 Set `ignore_missing_imports = true` for module `ipdb`.
 
-Add project dependencies to Mypy `pre-commit` configuration.
+Run `uv run --locked mypy .` in the pre-commit hook to check the whole project
+with the dependencies in `uv.lock`.
 
 ### Coverage
 
