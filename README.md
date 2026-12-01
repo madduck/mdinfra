@@ -445,8 +445,9 @@ exec ls -la "$@"
 
 Use filenames as keys and trusted shell commands as values. The deployment
 inserts command values as shell text without quoting or escaping them. The
-script passes its arguments to the command unchanged. Both operations use sudo.
-An omitted or empty alias mapping installs no scripts.
+script passes its arguments to the command unchanged. Pyinfra reports all alias
+installs as one operation. The home directory sync is a separate operation. Both
+operations use sudo. An omitted or empty alias mapping installs no scripts.
 
 ### Sudoers context
 
