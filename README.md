@@ -404,6 +404,15 @@ puppet.disable()
 On hosts that use APT, pass `purge=True` to remove the installed package and its
 package configuration files after masking the service.
 
+Use `puppet.cleanup()` to remove specific files and directories from each target
+host. Pass exact paths, not patterns. The deploy removes listed directories and
+their contents. Pyinfra reports one operation for the list and reports no
+changes if every path is already absent.
+
+```python
+puppet.cleanup(paths=["/etc/puppetlabs/puppet/puppet.conf", "/var/cache/puppet"])
+```
+
 ### Root configuration
 
 The `mdinfra.deploys.rootconfig` module provides the `ensure` deployment. It

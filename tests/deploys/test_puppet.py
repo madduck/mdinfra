@@ -1,8 +1,10 @@
-"""Tests for the Puppet shutdown deployment."""
+"""Tests for the Puppet deployments."""
 
-from typing import cast
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
+from pyinfra.api.command import StringCommand
 from pyinfra.api.config import Config
 from pyinfra.api.connect import connect_all
 from pyinfra.api.deploy import add_deploy
@@ -10,6 +12,8 @@ from pyinfra.api.inventory import Inventory
 from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
+from pyinfra.connectors.local import LocalConnector
+from pyinfra.connectors.util import CommandOutput
 
 from mdinfra.deploys import puppet
 
@@ -68,3 +72,50 @@ def test_disable(
     headings = [msg for msg in caplog.messages if "Starting operation:" in msg]
     assert len(headings) == (3 if options else 2)
     assert all("Starting operation: puppet |" in msg for msg in headings)
+
+
+def test_cleanup(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remove literal paths in one operation and report when no paths remain."""
+    file = tmp_path / "puppet's old [config]*"
+    file.touch()
+    directory = tmp_path / "puppet data"
+    directory.mkdir()
+    (directory / "cache").touch()
+    link = tmp_path / "old link"
+    link.symlink_to(tmp_path / "missing target")
+    unrelated = tmp_path / "puppet's old c"
+    unrelated.touch()
+    paths = [str(path) for path in (tmp_path / "missing", file, directory, link)]
+    run_shell = LocalConnector.run_shell_command
+
+    def without_sudo(
+        connector: LocalConnector, command: str | StringCommand, **kwargs: Any
+    ) -> tuple[bool, CommandOutput]:
+        if isinstance(command, str):
+            command = StringCommand(command)
+        assert kwargs["_sudo"] is True
+        kwargs["_sudo"] = False
+        return run_shell(connector, command, **kwargs)
+
+    monkeypatch.setattr(LocalConnector, "run_shell_command", without_sudo)
+
+    for requested, changed in ((paths, True), (paths, False), ([], False)):
+        caplog.clear()
+        inventory = Inventory((["@local"], {}))  # type: ignore[no-untyped-call]
+        state = State(inventory, Config())  # type: ignore[no-untyped-call]
+        connect_all(state)
+        add_deploy(state, puppet.cleanup, paths=requested)
+        run_ops(state)
+
+        headings = [msg for msg in caplog.messages if "Starting operation:" in msg]
+        assert len(headings) == 1
+        assert "puppet | Remove Puppet files and directories" in headings[0]
+        assert any(msg.endswith("No changes") for msg in caplog.messages) == (
+            not changed
+        )
+        assert not file.exists()
+        assert not directory.exists()
+        assert not link.is_symlink()
+        assert unrelated.exists()
