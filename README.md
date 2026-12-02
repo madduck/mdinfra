@@ -670,8 +670,10 @@ baseline omits service sets, so tolerate their absence.
 
 Each callback runs in a separate systemd unit, for example
 `mdinfra-nftables-reload-application.service`. It runs after the firewall and
-any pending start of the daemon. Pyinfra waits for the callbacks after it loads
-the policy. Systemd queues the callbacks after a successful firewall start or
+any pending start of the daemon. After it loads the policy, Pyinfra waits for
+the callbacks. Hosts with callbacks share one operation named
+`nftables | Run firewall reload callbacks`. Each host runs only its own
+callbacks. Systemd queues the callbacks after a successful firewall start or
 reload. In that case, the firewall command can return before the callbacks
 finish. If a callback fails, read its systemd journal and restart its unit to
 retry it. A failed or skipped policy load does not run callbacks.

@@ -15,10 +15,13 @@ import pytest
 def test_cli_orders_heterogeneous_hosts(
     tmp_path: Path, dry: bool, enforce_entire_ruleset: bool, nested: bool
 ) -> None:
-    """Share the write operation and keep each host's files and operation order."""
+    """Share operations while keeping each host's files, callbacks, and order."""
     inventory = tmp_path / "inventory.py"
     inventory.write_text(
-        'hosts = [(name, {"fake_delay": 0, "fake_delay_jitter": 0})\n'
+        "from mdinfra.nftables import POLICY_TOOL\n"
+        'responses = {f"{POLICY_TOOL} publish": "policy-applied"}\n'
+        'hosts = [(name, {"fake_delay": 0, "fake_delay_jitter": 0,\n'
+        '                 "fake_responses": responses})\n'
         '         for name in ("@fake/one", "@fake/two",\n'
         '                      "@fake/three", "@fake/four")]\n',
         encoding="utf-8",
@@ -85,10 +88,11 @@ def test_cli_orders_heterogeneous_hosts(
     assert apply in output
     assert restore in output
     assert output.index(apply) < output.index(restore)
-    hashes = re.findall(
-        rf"Adding operation, .*{re.escape(write)}.*opHash=(\S+)", output
-    )
-    assert len(hashes) == 4 and len(set(hashes)) == 1, hashes
+    for name, host_count in ((write, 4), (restore, 2)):
+        hashes = re.findall(
+            rf"Adding operation, .*{re.escape(name)}.*opHash=(\S+)", output
+        )
+        assert len(hashes) == host_count and len(set(hashes)) == 1, (name, hashes)
     created = re.findall(
         r"\[@fake/(\w+)\] +Will create /etc/nftables/include\.d/(\S+)",
         output,
@@ -119,13 +123,25 @@ def test_cli_orders_heterogeneous_hosts(
     ):
         created = re.findall(rf"\[@fake/(\w+)\] +Will create {re.escape(path)}", output)
         assert set(created) == hosts
-    if not dry:
+    restarts = re.findall(
+        r"simulating command on @fake/(\w+): systemctl restart (.+)", output
+    )
+    if dry:
+        assert restarts == []
+    else:
+        libvirt_unit = "mdinfra-nftables-reload-libvirtd.service"
+        docker_unit = "mdinfra-nftables-reload-docker.service"
+        assert sorted(restarts) == [
+            ("four", f"{docker_unit} {libvirt_unit}"),
+            ("two", libvirt_unit),
+        ]
         operations = re.findall(r"--> Starting operation: ([^\n]*)", output)
         names = [name.strip() for name in operations]
         assert names.count(f"{outer}sysctl | Configure sysctl for syncthing") == 1
         assert names.count(f"{prefix}Install nftables") == 1
         assert names.count(f"{prefix}Write /etc/nftables/baseline.nft") == 1
         assert names.count(write) == 1
+        assert names.count(restore) == 1
         assert not any("Write /etc/nftables/include.d/" in name for name in names)
         assert not any("Write /etc/nftables/ruleset.nft" in name for name in names)
         assert (

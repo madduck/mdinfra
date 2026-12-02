@@ -24,7 +24,12 @@ from ..nftables import (
     port_range,
 )
 from ..operations.files import ensure_directory, write_files, write_template
-from ..operations.nftables import install_support, no_failed_operations, remove_stale
+from ..operations.nftables import (
+    install_support,
+    no_failed_operations,
+    remove_stale,
+    run_reload_callbacks,
+)
 from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 from ._base import DeployContext
@@ -47,6 +52,7 @@ class Firewall(DeployContext[ManagedFile]):
     policy from disk. Registered recovery executables run in separate units
     after successful loads. Pyinfra logs finalisation under ``nftables``. Hosts
     share one complete-policy write operation with per-host file lists and diffs.
+    Hosts with registered callbacks share one callback operation.
 
     Args:
         nftables: Firewall settings. The safety hatch defaults to TCP port 22.
@@ -314,10 +320,13 @@ class Firewall(DeployContext[ManagedFile]):
             # The helper can still skip the load if another process published first.
             return applied.did_change() and "policy-applied" in applied.stdout_lines
 
+        def get_reload_units() -> tuple[str, ...]:
+            return reload_units
+
         if reload_units:
-            server.shell(
+            run_reload_callbacks(
                 name=_("Run firewall reload callbacks"),
-                commands=f"systemctl restart {' '.join(reload_units)}",
+                get_units=get_reload_units,
                 _if=policy_loaded,
                 _sudo=True,
             )

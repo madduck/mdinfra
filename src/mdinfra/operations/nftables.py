@@ -1,9 +1,10 @@
 """Host operations for the firewall context."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 
+from pyinfra.api.command import StringCommand
 from pyinfra.api.host import Host
-from pyinfra.api.operation import OperationMeta
+from pyinfra.api.operation import OperationMeta, operation
 from pyinfra.context import host
 from pyinfra.facts.files import FindFiles
 from pyinfra.operations import apt, files
@@ -36,6 +37,22 @@ def no_failed_operations(deployment_host: Host) -> Callable[[], bool]:
         return result.error_ops == 0 and result.ignored_error_ops == 0
 
     return successful
+
+
+@operation()
+def run_reload_callbacks(
+    get_units: Callable[[], tuple[str, ...]],
+) -> Generator[StringCommand]:
+    """Restart the callback units for this host in one systemd job request.
+
+    Args:
+        get_units: Named function that returns this host's callback units.
+            Pyinfra hashes the function name, so hosts share the operation.
+
+    Yields:
+        Command to restart the callback units.
+    """
+    yield StringCommand("systemctl", "restart", *get_units())
 
 
 def remove_stale(managed_paths: set[str]) -> list[OperationMeta]:
