@@ -567,10 +567,12 @@ including files from packages. It does not descend into directories or replace a
 non-link at `/etc/sysctl.d/local`.
 
 On successful exit, the context applies the live settings, updates the files,
-and reloads or restarts `procps.service`. This applies all sysctl files,
-including manual files. A file that loads later can override a value. Removing a
-setting from the plan does not reset its live value. Operations that a deploy
-schedules inside the context run before the sysctl changes.
+and reloads or restarts `systemd-sysctl.service`. If Pyinfra detects a Debian
+version below 14, the context uses `procps.service` instead. This applies all
+sysctl files, including manual files. A file that loads later can override a
+value. Removing a setting from the plan does not reset its live value.
+Operations that a deploy schedules inside the context run before the sysctl
+changes.
 
 ### Firewall context
 

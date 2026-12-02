@@ -21,7 +21,7 @@ from mdinfra.contexts.sysctl import Sysctl
 from mdinfra.deploys import sysctl
 
 _DIRECTORY = "/etc/sysctl.d"
-_RELOAD = "systemctl reload-or-restart procps.service"
+_RELOAD = "systemctl reload-or-restart systemd-sysctl.service"
 _HEADER = "# Managed by mdinfra\n"
 RESPONSES: dict[str, dict[str, str]] = {"fake_responses": {}}
 
@@ -40,10 +40,31 @@ def uploads(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     return uploaded
 
 
+@pytest.mark.parametrize(
+    ("distro", "version", "service"),
+    [
+        ("debian", "13", "procps.service"),
+        ("debian", "14", "systemd-sysctl.service"),
+        ("debian", None, "systemd-sysctl.service"),
+        ("ubuntu", "12.04", "systemd-sysctl.service"),
+    ],
+)
 def test_ensure_applies_live_and_persistent_settings(
-    state: State, host: Host, uploads: dict[str, str]
+    state: State,
+    host: Host,
+    uploads: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    distro: str,
+    version: str | None,
+    service: str,
 ) -> None:
-    """Apply explicit settings and reload procps after installing the policy."""
+    """Apply settings and reload the service for the target release."""
+    release = f"/etc/os-release\nID={distro}\n"
+    if version is not None:
+        release += f'VERSION_ID="{version}"\n'
+    responses = cast(FakeConnector, host.connector).data["fake_responses"]
+    monkeypatch.setitem(responses, re.compile(r"cd /etc/ && for file in"), release)
+
     add_deploy(state, sysctl.ensure, {"vm.swappiness": 20})
     run_ops(state)
     assert uploads == {
@@ -52,7 +73,7 @@ def test_ensure_applies_live_and_persistent_settings(
     commands = cast(FakeConnector, host.connector).executed_commands
     assert "sysctl vm.swappiness=20" in commands
     assert f"ln -s /usr/local/lib/sysctl.d {_DIRECTORY}/local" in commands
-    assert commands[-1] == _RELOAD
+    assert commands[-1] == f"systemctl reload-or-restart {service}"
     assert not any(command.endswith(" -delete") for command in commands)
 
 
@@ -208,7 +229,7 @@ def test_conflict_prevents_scheduling(state: State, host: Host) -> None:
 
 
 def test_aborted_plan_does_not_schedule_changes(state: State, host: Host) -> None:
-    """Do not apply settings or reload procps if the context body fails."""
+    """Do not apply settings or reload the service if the context body fails."""
 
     def plan() -> None:
         with Sysctl({"vm.swappiness": 20}):

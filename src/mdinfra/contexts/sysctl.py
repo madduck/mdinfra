@@ -9,7 +9,7 @@ from shlex import quote
 from pyinfra.api.command import StringCommand
 from pyinfra.api.operation import operation
 from pyinfra.context import host
-from pyinfra.facts.server import Command
+from pyinfra.facts.server import Command, LinuxDistribution
 from pyinfra.operations import files, server
 
 from ..operations.files import ensure_directory, with_managed_header
@@ -54,7 +54,7 @@ def _remove_unmanaged(filenames: tuple[str, ...]) -> Generator[StringCommand]:
 
 
 class Sysctl(DeployContext[dict[str, str]]):
-    """Collect kernel settings and reapply procps policy on successful exit.
+    """Collect kernel settings and reapply them on successful exit.
 
     This context owns the files and links in ``/etc/sysctl.d``. It keeps local
     configuration in ``/usr/local/lib/sysctl.d`` outside its control.
@@ -155,9 +155,13 @@ class Sysctl(DeployContext[dict[str, str]]):
             create_remote_dir=False,
             _sudo=True,
         )
-        # Debian's procps.service aliases the one-shot systemd-sysctl.service.
+        distro = self._host.get_fact(LinuxDistribution, _sudo=False)
+        major = distro["major"]
+        unit = "systemd-sysctl.service"
+        if distro["name"] == "Debian" and major is not None and major < 14:
+            unit = "procps.service"
         server.shell(
-            name=_("Reload procps"),
-            commands="systemctl reload-or-restart procps.service",
+            name=_("Reload {unit}").format(unit=unit),
+            commands=f"systemctl reload-or-restart {unit}",
             _sudo=True,
         )
