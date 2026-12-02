@@ -33,7 +33,8 @@ def test_cli_orders_heterogeneous_hosts(
         f"with Firewall({{'enforce_entire_ruleset': {enforce_entire_ruleset}}})"
         " as firewall:\n"
         '    if host.name.endswith(("one", "three")):\n'
-        "        syncthing.ensure(firewall=firewall)\n"
+        "        with Sysctl() as sysctl:\n"
+        "            syncthing.ensure(sysctl=sysctl, firewall=firewall)\n"
         "    else:\n"
         "        mosh.ensure(firewall=firewall)\n"
         "        libvirt.ensure_daemon({}, firewall=firewall)\n"
@@ -50,7 +51,7 @@ def test_cli_orders_heterogeneous_hosts(
         "from pyinfra import host\n"
         "from pyinfra.api.deploy import deploy\n"
         "from pyinfra.operations import server\n"
-        "from mdinfra.contexts.firewall import Firewall\n"
+        "from mdinfra.contexts import Firewall, Sysctl\n"
         "from mdinfra.deploys import docker, libvirt, mosh, syncthing\n" + body,
         encoding="utf-8",
     )
@@ -108,6 +109,7 @@ def test_cli_orders_heterogeneous_hosts(
     )
     assert directory_operations == [create_dir, create_dir]
     for path, hosts in (
+        ("/etc/sysctl.d/50-syncthing.conf", {"one", "three"}),
         (f"{drop_in_dir}/example.conf", {"two", "four"}),
         (
             "/etc/systemd/system/mdinfra-nftables-reload-libvirtd.service",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import create_autospec, patch
 
 import pytest
 from pyinfra.api.deploy import add_deploy
@@ -13,7 +13,7 @@ from pyinfra.api.operations import run_ops
 from pyinfra.api.state import State
 from pyinfra.connectors.fake import FakeConnector
 
-from mdinfra.contexts.firewall import Firewall
+from mdinfra.contexts import Firewall, Sysctl
 from mdinfra.deploys import docker, libvirt, mosh, syncthing
 from mdinfra.nftables import POLICY_TOOL
 
@@ -25,7 +25,11 @@ from .nftables_support import executed_commands, fake_state
     ("deployment", "kwargs", "package"),
     [
         (mosh.ensure, {}, "mosh"),
-        (syncthing.ensure, {}, "syncthing"),
+        (
+            syncthing.ensure,
+            {"sysctl": create_autospec(Sysctl, instance=True)},
+            "syncthing",
+        ),
         (libvirt.ensure_daemon, {"libvirt": {}}, "libvirt-daemon"),
     ],
 )
@@ -114,7 +118,9 @@ def test_combines_service_requirements_once(
             {"table_name": "firewall", "accept_incoming_ssh": tracking}
         ) as firewall:
             mosh.ensure(firewall=firewall, require_ssh_connection=tracking)
-            syncthing.ensure(firewall=firewall)
+            syncthing.ensure(
+                sysctl=create_autospec(Sysctl, instance=True), firewall=firewall
+            )
 
     with patch.object(FakeConnector, "put_file", upload):
         add_deploy(state, deploy)

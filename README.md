@@ -888,11 +888,10 @@ registering firewall requirements.
 
 ```python
 from mdinfra.contexts.firewall import Firewall
-from mdinfra.deploys import mosh, syncthing
+from mdinfra.deploys import mosh
 
 with Firewall() as firewall:
     mosh.ensure(firewall=firewall)
-    syncthing.ensure(firewall=firewall)
 ```
 
 Mosh defaults to `portrange=(60000, 61000)` and `require_ssh_connection=True`.
@@ -916,13 +915,25 @@ restriction.
 
 ### Syncthing
 
-The `mdinfra.deploys.syncthing` module installs Syncthing. If you pass
-`firewall=firewall` inside an open context, it registers TCP port 22000 for
-synchronisation and UDP port 21027 for local discovery. Both ports apply to IPv4
-and IPv6. Omit `firewall` or pass `None` to install Syncthing without
-registering firewall requirements. It does not manage a Syncthing service.
+`syncthing.ensure()` installs Syncthing and requires an open `Sysctl` context.
+It requests `fs.inotify.max_user_watches`, the Linux limit on file watches per
+user. The default is `262144`. Set `settings["max_watchers"]` to use a different
+limit. The context applies the value on exit.
 
-The firewall provider renders these requests with its standard port template.
+```python
+from mdinfra.contexts import Firewall, Sysctl
+from mdinfra.deploys import syncthing
+
+with Sysctl() as sysctl, Firewall() as firewall:
+    syncthing.ensure(
+        sysctl=sysctl, settings={"max_watchers": 524288}, firewall=firewall
+    )
+```
+
+If you pass an open `Firewall` context, the deploy registers TCP port 22000 for
+synchronisation and UDP port 21027 for local discovery. Both ports apply to IPv4
+and IPv6. Omit `firewall` or pass `None` to skip firewall registration. The
+deploy does not manage a Syncthing service.
 
 ### Fail2Ban
 
