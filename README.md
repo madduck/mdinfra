@@ -509,6 +509,51 @@ replace or remove live sudo rules. Pyinfra lists `Validate and install sudoers`
 once for all hosts in the deploy. Each host reports `Success` if the policy
 changes, or `No changes` if the installed policy is valid and matches the plan.
 
+### Kernel settings with sysctl
+
+On a Debian host with systemd, use `mdinfra.deploys.sysctl.ensure()` to enforce
+kernel settings. Pass a dictionary of dotted sysctl keys and their values. Use
+integers or single-line strings as values.
+
+```python
+from mdinfra.deploys import sysctl
+
+sysctl.ensure({"vm.swappiness": 20})
+```
+
+If other deploys need to add settings, use `Sysctl` instead of
+`sysctl.ensure()`. Pass the open context to those deploys so that they can call
+`require()`.
+
+```python
+from mdinfra.contexts.sysctl import Sysctl
+
+with Sysctl({"vm.swappiness": 20}) as settings:
+    required = {"fs.inotify.max_user_watches": 65536}
+    settings.require(required, source="example", prio=40)
+```
+
+Both forms write the explicit settings to `/etc/sysctl.d/90-mdinfra.conf`. Each
+`require()` call writes `<prio>-<source>.conf` in the same directory. Use a
+priority from 0 to 99 (default 50). File names use two digits, such as
+`05-example.conf`. Lower numbers load first. Start the source with an ASCII
+letter or digit. The remaining characters can also include hyphens and
+underscores. If two managed files request different values for the same key, the
+context fails before it applies any settings. Repeating an identical request for
+the same file has no effect.
+
+mdinfra owns the top-level files and symlinks in `/etc/sysctl.d`. Store manual
+`*.conf` files in `/usr/local/lib/sysctl.d`. The `/etc/sysctl.d/local` symlink
+points there. mdinfra removes unlisted files and links from `/etc/sysctl.d`,
+including files from packages. It does not descend into directories or replace a
+non-link at `/etc/sysctl.d/local`.
+
+On successful exit, the context applies the live settings, updates the files,
+and reloads or restarts `procps.service`. This applies all sysctl files,
+including manual files. A file that loads later can override a value. Removing a
+setting from the plan does not reset its live value. Operations that a deploy
+schedules inside the context run before the sysctl changes.
+
 ### Firewall context
 
 `mdinfra.contexts.firewall.Firewall` collects network requirements for one host.
