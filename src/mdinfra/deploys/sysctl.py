@@ -9,10 +9,11 @@ from ..contexts.sysctl import Sysctl
 
 @deploy(name="sysctl")
 def ensure(settings: Mapping[str, int | str]) -> None:
-    """Enforce explicit kernel settings and reload the host's sysctl service.
+    """Configure global kernel settings and reload the host's sysctl service.
 
-    The deploy owns the files and links in ``/etc/sysctl.d``. Use the context
-    instead if other deploys need to add settings.
+    The deploy groups live settings, file cleanup, and the global file write
+    under ``Configure sysctl globals``. Use the context instead if other
+    deploys need to add settings.
 
     Args:
         settings: Concrete sysctl keys and their required values.

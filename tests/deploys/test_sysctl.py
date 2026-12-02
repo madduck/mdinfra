@@ -128,6 +128,13 @@ def test_removes_unmanaged_files_and_links(
     monkeypatch.setitem(
         responses, re.compile(r"-print -quit"), f"{_DIRECTORY}/stale.conf"
     )
+    managed = f"{_DIRECTORY}/50-example.conf"
+    monkeypatch.setitem(
+        responses,
+        re.compile(rf"stat .*{re.escape(managed)} "),
+        "user=root group=root mode=lrwxrwxrwx atime=0 mtime=0 ctime=0 size=12 "
+        f"'{managed}' -> 'target.conf'",
+    )
 
     def plan() -> None:
         with Sysctl() as settings:
@@ -137,6 +144,8 @@ def test_removes_unmanaged_files_and_links(
     run_ops(state)
     commands = cast(FakeConnector, host.connector).executed_commands
     cleanup = next(command for command in commands if command.endswith(" -delete"))
+    unlink = f"rm -f -- {managed}"
+    assert commands.index(unlink) < commands.index(f"chown root:root {managed}")
     assert commands.index(cleanup) < commands.index(_RELOAD)
 
     directory = tmp_path / "sysctl.d"
@@ -153,11 +162,16 @@ def test_removes_unmanaged_files_and_links(
     (directory / "90-mdinfra.conf").touch()
     (directory / "subdir").mkdir()
     (directory / "subdir" / "nested.conf").touch()
+    argv = split(unlink)
+    argv[-1] = str(directory / "50-example.conf")
+    run(argv, check=True)  # nosec B603
+    (directory / "50-example.conf").touch()
     argv = split(cleanup)
     argv[1] = str(directory)
     run(argv, check=True)  # nosec B603
     assert {path.name for path in directory.iterdir()} == {
         "local",
+        "50-example.conf",
         "90-mdinfra.conf",
         "subdir",
     }
@@ -166,12 +180,15 @@ def test_removes_unmanaged_files_and_links(
     assert manual_file.is_file()
 
 
-def test_cli_applies_host_specific_order(tmp_path: Path) -> None:
-    """Apply live settings in file order even when that order varies by host."""
+def test_cli_groups_host_specific_settings(tmp_path: Path) -> None:
+    """Share summary rows and keep each host's settings in file order."""
     inventory = tmp_path / "inventory.py"
     inventory.write_text(
-        'hosts = [(name, {"fake_delay": 0, "fake_delay_jitter": 0})\n'
-        '         for name in ("@fake/one", "@fake/two")]\n',
+        'hosts = [(f"@fake/{name}", {"fake_delay": 0, "fake_delay_jitter": 0,\n'
+        '          "fake_responses": {"cd /etc/ && for file in":\n'
+        "              f'/etc/os-release\\nID=debian\\n"
+        'VERSION_ID="{version}"\\n\'}})\n'
+        '         for name, version in (("one", 13), ("two", 14), ("three", 14))]\n',
         encoding="utf-8",
     )
     deployment = tmp_path / "deploy.py"
@@ -183,7 +200,10 @@ def test_cli_applies_host_specific_order(tmp_path: Path) -> None:
         'if host.name.endswith("two"):\n'
         "    first, second = second, first\n"
         "with Sysctl(second) as settings:\n"
-        '    settings.require(first, source="example")\n',
+        '    if host.name.endswith("one"):\n'
+        '        settings.require({}, source="early", prio=5)\n'
+        '    if not host.name.endswith("three"):\n'
+        '        settings.require(first, source="example")\n',
         encoding="utf-8",
     )
     # The CLI only connects to fake hosts and runs a temporary deploy.
@@ -202,16 +222,31 @@ def test_cli_applies_host_specific_order(tmp_path: Path) -> None:
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    for hostname, first_key, second_key in (
-        ("one", "vm.swappiness", "fs.inotify.max_user_watches"),
-        ("two", "fs.inotify.max_user_watches", "vm.swappiness"),
+    output = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", result.stderr)
+    assert re.findall(r"^ +sysctl \| (.+?) {2,}(\d+)", output, re.MULTILINE) == [
+        ("Ensure /etc/sysctl.d exists", "3"),
+        ("Configure sysctl for early", "1"),
+        ("Configure sysctl for example", "2"),
+        ("Configure sysctl globals", "3"),
+        ("Link the local sysctl directory", "3"),
+        ("Reload procps settings", "3"),
+    ]
+    for hostname, first_key, second_key, reload in (
+        (
+            "one",
+            "vm.swappiness",
+            "fs.inotify.max_user_watches",
+            "systemctl reload-or-restart procps.service",
+        ),
+        ("two", "fs.inotify.max_user_watches", "vm.swappiness", _RELOAD),
     ):
         prefix = f"on @fake/{hostname}: "
         assert (
-            result.stderr.index(f"{prefix}sysctl {first_key}=")
-            < result.stderr.index(f"{prefix}sysctl {second_key}=")
-            < result.stderr.index(f"{prefix}{_RELOAD}")
+            output.index(f"{prefix}sysctl {first_key}=")
+            < output.index(f"{prefix}sysctl {second_key}=")
+            < output.index(f"{prefix}{reload}")
         )
+    assert f"on @fake/three: {_RELOAD}" in output
 
 
 def test_conflict_prevents_scheduling(state: State, host: Host) -> None:

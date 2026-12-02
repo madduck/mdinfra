@@ -566,13 +566,21 @@ points there. mdinfra removes unlisted files and links from `/etc/sysctl.d`,
 including files from packages. It does not descend into directories or replace a
 non-link at `/etc/sysctl.d/local`.
 
-On successful exit, the context applies the live settings, updates the files,
-and reloads or restarts `systemd-sysctl.service`. If Pyinfra detects a Debian
-version below 14, the context uses `procps.service` instead. This applies all
-sysctl files, including manual files. A file that loads later can override a
-value. Removing a setting from the plan does not reset its live value.
-Operations that a deploy schedules inside the context run before the sysctl
-changes.
+On successful exit, the context processes the files in priority order. It
+applies the live settings for each file before it writes that file. If a live
+write fails, the context does not write that file or reload the service. Changes
+to earlier files remain. Operations that a deploy schedules inside the context
+run before the sysctl changes.
+
+Pyinfra reports `Configure sysctl globals` for the main file and the removal of
+unlisted files and links. It reports `Configure sysctl for <source>` for each
+requested file.
+
+Under `Reload procps settings`, the context reloads or restarts
+`systemd-sysctl.service`. If Pyinfra detects a Debian version below 14, the
+context uses `procps.service` instead. This applies all sysctl files, including
+manual files. A file that loads later can override a value. Removing a setting
+from the plan does not reset its live value.
 
 ### Firewall context
 

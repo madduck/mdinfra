@@ -122,6 +122,7 @@ def test_cli_orders_heterogeneous_hosts(
     if not dry:
         operations = re.findall(r"--> Starting operation: ([^\n]*)", output)
         names = [name.strip() for name in operations]
+        assert names.count(f"{outer}sysctl | Configure sysctl for syncthing") == 1
         assert names.count(f"{prefix}Install nftables") == 1
         assert names.count(f"{prefix}Write /etc/nftables/baseline.nft") == 1
         assert names.count(write) == 1

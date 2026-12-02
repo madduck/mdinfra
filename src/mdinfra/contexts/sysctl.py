@@ -6,9 +6,10 @@ from gettext import gettext as _
 from io import StringIO
 from shlex import quote
 
-from pyinfra.api.command import StringCommand
+from pyinfra.api.command import PyinfraCommand, StringCommand
 from pyinfra.api.operation import operation
 from pyinfra.context import host
+from pyinfra.facts.files import Link
 from pyinfra.facts.server import Command, LinuxDistribution
 from pyinfra.operations import files, server
 
@@ -38,26 +39,35 @@ def _normalise(settings: Mapping[str, int | str]) -> dict[str, str]:
     return pairs
 
 
-@operation()
 def _remove_unmanaged(filenames: tuple[str, ...]) -> Generator[StringCommand]:
     """Remove unlisted top-level files and links without following symlinks."""
     names = " -o ".join(f"-name {quote(name)}" for name in filenames)
-    # Keep regular files at the planned names, and never write through an old
-    # symlink at one of those names. Let files.link manage the reserved local path.
     find = (
         rf"find {_DIRECTORY} -mindepth 1 -maxdepth 1 ! -name local "
-        rf"\( -type f ! \( {names} \) -o -type l \)"
+        rf"\( -type f -o -type l \) ! \( {names} \)"
     )
     probe = f"if test -d {_DIRECTORY}; then {find} -print -quit; fi"
     if host.get_fact(Command, command=probe):
         yield StringCommand(find, "-delete")
 
 
-class Sysctl(DeployContext[dict[str, str]]):
-    """Collect kernel settings and reapply them on successful exit.
+@operation()
+def _reload() -> Generator[StringCommand]:
+    """Reload or restart the host's sysctl service."""
+    distro = host.get_fact(LinuxDistribution, _sudo=False)
+    major = distro["major"]
+    unit = "systemd-sysctl.service"
+    if distro["name"] == "Debian" and major is not None and major < 14:
+        unit = "procps.service"
+    yield StringCommand("systemctl reload-or-restart", unit)
 
-    This context owns the files and links in ``/etc/sysctl.d``. It keeps local
-    configuration in ``/usr/local/lib/sysctl.d`` outside its control.
+
+class Sysctl(DeployContext[dict[str, str]]):
+    """Apply kernel settings in one operation per configuration file.
+
+    The context schedules those operations on successful exit. It owns the
+    files and links in ``/etc/sysctl.d``. Local configuration stays in
+    ``/usr/local/lib/sysctl.d``.
     """
 
     _name = "sysctl"
@@ -114,38 +124,45 @@ class Sysctl(DeployContext[dict[str, str]]):
                         ).format(key=key, first=origin, second=filename)
                     )
 
-        ensure_directory(_DIRECTORY)
-        # The same keys can have a different file order on different hosts.
-        updates = self._host.loop(required.items())  # type: ignore[no-untyped-call]
-        for key, (value, _origin) in updates:
-            server.sysctl(
-                name=_("Set sysctl {key}").format(key=key),
-                key=key,
-                value=value,
-                persist=False,
-                _sudo=True,
-            )
+        @operation()
+        def configure(filename: str) -> Generator[PyinfraCommand]:
+            settings = sorted(configs[filename].items())
+            # Prepare the file commands before the first yield, so Pyinfra
+            # shows file diffs even when it first detects a live change.
+            commands = [
+                command
+                for key, value in settings
+                if required[key][1] == filename
+                for command in server.sysctl._inner(key=key, value=value, persist=False)
+            ]
+            if filename == _MAIN_FILE:
+                commands.extend(_remove_unmanaged(tuple(configs)))
 
-        _remove_unmanaged(
-            name=_("Remove unmanaged sysctl files"),
-            filenames=tuple(configs),
-            _sudo=True,
-        )
-        for filename, settings in configs.items():
             path = f"{_DIRECTORY}/{filename}"
-            content = "".join(
-                f"{key} = {value}\n" for key, value in sorted(settings.items())
+            # Replace a link at this managed path without touching its target.
+            if host.get_fact(Link, path=path):
+                commands.append(StringCommand("rm -f --", quote(path)))
+            content = "".join(f"{key} = {value}\n" for key, value in settings)
+            commands.extend(
+                files.put._inner(
+                    src=StringIO(with_managed_header(content)),
+                    dest=path,
+                    user="root",
+                    group="root",
+                    mode="0644",
+                    create_remote_dir=False,
+                )
             )
-            files.put(
-                name=_("Write {path}").format(path=path),
-                src=StringIO(with_managed_header(content)),
-                dest=path,
-                user="root",
-                group="root",
-                mode="0644",
-                create_remote_dir=False,
-                _sudo=True,
-            )
+            yield from commands
+
+        ensure_directory(_DIRECTORY)
+        # Hash the file name, not its contents or position in the host's plan.
+        for filename in configs:
+            name = _("Configure sysctl globals")
+            if filename != _MAIN_FILE:
+                source = filename.split("-", 1)[1].removesuffix(".conf")
+                name = _("Configure sysctl for {source}").format(source=source)
+            configure(name=name, filename=filename, _sudo=True)
         files.link(
             name=_("Link the local sysctl directory"),
             path=f"{_DIRECTORY}/local",
@@ -155,13 +172,4 @@ class Sysctl(DeployContext[dict[str, str]]):
             create_remote_dir=False,
             _sudo=True,
         )
-        distro = self._host.get_fact(LinuxDistribution, _sudo=False)
-        major = distro["major"]
-        unit = "systemd-sysctl.service"
-        if distro["name"] == "Debian" and major is not None and major < 14:
-            unit = "procps.service"
-        server.shell(
-            name=_("Reload {unit}").format(unit=unit),
-            commands=f"systemctl reload-or-restart {unit}",
-            _sudo=True,
-        )
+        _reload(name=_("Reload procps settings"), _sudo=True)
