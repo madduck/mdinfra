@@ -12,7 +12,6 @@ from pyinfra.operations import apt, files, server
 
 from ..constants import LIBEXEC_PATH, RUNTIME_PATH
 from ..operations.files import ensure_directory, with_managed_header, write_template
-from ..operations.systemd import reload_if_changed
 from ..util import ManagedFile
 
 if TYPE_CHECKING:
@@ -197,11 +196,3 @@ def _install_firewall_integration(firewall: Firewall) -> None:
             sudo=True,
             trim=True,
         )
-    removed = (
-        files.file(name=f"Remove {path}", path=path, present=False, _sudo=True)
-        for path in (
-            "/etc/systemd/system/nftables.service.d/run-before-libvirtd.conf",
-            "/etc/systemd/system/libvirt-nftables-restore.service",
-        )
-    )
-    reload_if_changed(*removed, name="Unload the obsolete libvirt firewall units")

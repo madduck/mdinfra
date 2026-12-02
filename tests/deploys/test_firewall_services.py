@@ -74,8 +74,8 @@ def test_deploys_without_firewall(
     assert state.results[host].error_ops == 0
 
 
-def test_removes_retired_reload_units_before_applying_policy() -> None:
-    """Stop the old systemd hooks from recovering the same services twice."""
+def test_leaves_retired_reload_units_untouched() -> None:
+    """Load the active units without managing retired units or drop-ins."""
     retired = (
         "/etc/systemd/system/docker-nftables-recover.service",
         "/etc/systemd/system/libvirt-nftables-restore.service",
@@ -92,9 +92,9 @@ def test_removes_retired_reload_units_before_applying_policy() -> None:
     add_deploy(state, deploy)
     run_ops(state)
     commands = executed_commands(state)
-    load_units = len(commands) - 1 - commands[::-1].index("systemctl daemon-reload")
-    assert all(commands.index(f"rm -f {path}") < load_units for path in retired)
-    assert load_units < commands.index(f"{POLICY_TOOL} publish")
+    assert not any(path in command for path in retired for command in commands)
+    publication = commands.index(f"{POLICY_TOOL} publish")
+    assert commands[:publication].count("systemctl daemon-reload") == 2
 
 
 @pytest.mark.parametrize("tracking", [False, True])

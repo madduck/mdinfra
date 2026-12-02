@@ -146,11 +146,4 @@ def _install_firewall_integration(firewall: Firewall) -> None:
             (f"{docker_drop_in}/docker-nftables-sync.conf", "sync-wanted.conf.j2"),
         )
     )
-    removed = (
-        files.file(name=f"Remove {path}", path=path, present=False, _sudo=True)
-        for path in (
-            f"{_UNIT_DIR}/nftables.service.d/docker-nftables-sync.conf",
-            f"{_UNIT_DIR}/docker-nftables-recover.service",
-        )
-    )
-    reload_if_changed(*writes, *removed, name=_("Load the Docker firewall units"))
+    reload_if_changed(*writes, name=_("Load the Docker firewall units"))
